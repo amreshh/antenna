@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -32,14 +31,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.antenna.data.Channel
+import com.antenna.data.OpenSource
 
 /**
  * A channel's page, opened from its avatar in the search results: who it is, a Subscribe
- * button, and its videos, newest first, loading more as you scroll.
+ * button, and its videos, newest first, loading more as you scroll. [bottomBar] is the tabs,
+ * with the mini player's place above them, so they stay along the bottom like YouTube's.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChannelScreen(vm: ChannelViewModel, channel: Channel, onBack: () -> Unit, onOpenVideo: OpenVideo) {
+fun ChannelScreen(
+    vm: ChannelViewModel,
+    channel: Channel,
+    onBack: () -> Unit,
+    onOpenVideo: OpenVideo,
+    bottomBar: @Composable () -> Unit,
+) {
     LaunchedEffect(channel.url) { vm.open(channel) }
     val state by vm.state.collectAsStateWithLifecycle()
     val subscriptions by vm.subscriptions.collectAsStateWithLifecycle()
@@ -59,10 +66,13 @@ fun ChannelScreen(vm: ChannelViewModel, channel: Channel, onBack: () -> Unit, on
                 },
             )
         },
-        // room for the mini player while a video plays
-        bottomBar = { MiniPlayerSlot(Modifier.navigationBarsPadding()) },
+        bottomBar = bottomBar,
     ) { padding ->
-        VideoGrid(Modifier.padding(padding).fillMaxSize()) { wide ->
+        VideoGrid(
+            Modifier.padding(padding).fillMaxSize(),
+            preloadFrom = OpenSource.Channel,
+            videos = if (current) state.items else emptyList(),
+        ) { wide ->
             fullWidthItem(key = "header") {
                 ChannelHeader(
                     shown,

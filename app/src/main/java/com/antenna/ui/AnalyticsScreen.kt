@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.antenna.data.GuessLog
 import com.antenna.data.Analytics
 import com.antenna.data.Channel
 import com.antenna.data.ChannelTime
@@ -1080,8 +1081,9 @@ private fun ReadyCard(stats: GuessStats, on: Boolean) {
     ChartCard("Ready before you tapped", "Last 30 days") {
         if (stats.opened == 0 && stats.fetched == 0) {
             Note(
-                if (on) "Nothing yet. When you're about to pick a video (the app opening, a video ending, a channel " +
-                    "picked, For you loading), it gets the likeliest ready, so they start sooner. How often it's right shows up here."
+                if (on) "Nothing yet. When you're about to pick a video (you stop scrolling a list, the app opens, a " +
+                    "video ends, you pick a channel, For you loads), it gets the likeliest ready, so they start sooner. " +
+                    "How often it's right shows up here."
                 else "Off in Settings (Get likely videos ready).",
             )
             return@ChartCard
@@ -1098,7 +1100,8 @@ private fun ReadyCard(stats: GuessStats, on: Boolean) {
         if (stats.bySource.isNotEmpty()) {
             SubHeader("By where you opened them")
             Text(
-                "How many were ready, and how far down each list you usually tap (in Up next and For you, it guesses that deep)",
+                "How many were ready, and how far down each list you usually tap: when you stop scrolling one, it gets the videos " +
+                    "on screen that far down ready (up to ${GuessLog.MAX_LIST_GUESSES})",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1151,13 +1154,24 @@ private fun readyStatus(stats: GuessStats, on: Boolean): String {
         return "Paused until ${until.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT))}: YouTube was limiting requests."
     }
     val (fetching, stopped) = stats.moments.partition { it.fetching > 0 }
-    val active = if (fetching.isEmpty()) "Getting none ready for now."
-    else "Gets videos ready " + fetching.joinToString(", ") { it.moment.label() }.replaceLast(", ", " and ") + "."
-    val why = stopped.joinToString(" ") { m ->
-        "Not ${m.moment.label()}: ${m.recentUsed} of its last ${m.recent} first guesses there " +
-            "${if (m.recentUsed == 1) "was" else "were"} opened."
+    val (listsOn, listsOff) = stats.lists.partition { it.fetching }
+    val stopping = listsOn.takeIf { it.isNotEmpty() }
+        ?.let { on -> "when you stop scrolling " + on.joinToString(", ") { it.list.listName() }.replaceLast(", ", " or ") }
+    val moments = fetching.map { it.moment.label() } + listOfNotNull(stopping)
+    val active = when (moments.size) {
+        0 -> "Getting none ready for now."
+        1 -> "Gets videos ready ${moments[0]}."
+        else -> "Gets videos ready " + moments.dropLast(1).joinToString(", ") + " and " + moments.last() + "."
     }
-    val again = if (stopped.isEmpty()) "" else " It keeps guessing, and starts again where its guesses are opened more."
+    val why = (
+        stopped.map { m ->
+            "Not ${m.moment.label()}: ${m.recentUsed} of its last ${m.recent} first guesses there " +
+                "${if (m.recentUsed == 1) "was" else "were"} opened."
+        } + listsOff.map { l ->
+            "Not in ${l.list.listName()}: ${l.roundsUsed} of the last ${l.rounds} times you stopped there, one of them was opened."
+        }
+        ).joinToString(" ")
+    val again = if (stopped.isEmpty() && listsOff.isEmpty()) "" else " It keeps guessing, and starts again where its guesses are opened more."
     return listOf(active, why).filter { it.isNotEmpty() }.joinToString(" ") + again
 }
 
@@ -1167,6 +1181,19 @@ private fun GuessMoment.label(): String = when (this) {
     GuessMoment.VideoEnding -> "near the end of a video"
     GuessMoment.ChannelPicked -> "when you pick a channel"
     GuessMoment.ForYouLoaded -> "when For you loads"
+    GuessMoment.ListSettled -> "when you stop scrolling"
+}
+
+/** "For you", "channel pages"…: a list you scroll, in a sentence. */
+private fun OpenSource.listName(): String = when (this) {
+    OpenSource.ForYou -> "For you"
+    OpenSource.Subscriptions -> "Subscriptions"
+    OpenSource.WatchLater -> "Watch later"
+    OpenSource.History -> "History"
+    OpenSource.Search -> "search results"
+    OpenSource.Channel -> "channel pages"
+    OpenSource.UpNext -> "Up next"
+    OpenSource.Link -> "links"
 }
 
 /** This with the last [old] replaced by [new]: "a, b, c" to "a, b and c". */
@@ -1188,6 +1215,7 @@ private fun GuessReason.label(): String = when (this) {
     GuessReason.NewUpload -> "New uploads"
     GuessReason.NextInLine -> "Next in line"
     GuessReason.UpNext -> "Up next"
+    GuessReason.OnScreen -> "On screen when you stopped"
 }
 
 // --- Marks -----------------------------------------------------------------------------

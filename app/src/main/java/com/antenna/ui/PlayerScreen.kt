@@ -23,8 +23,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import com.antenna.data.videoIdOf
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.FilterChip
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.widget.Toast
@@ -58,6 +56,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.PaddingValues
@@ -828,39 +827,28 @@ private fun VideoDetails(
                 modifier = Modifier.size(40.dp).clip(CircleShape),
             )
             Column {
-                Text(state.uploader, style = MaterialTheme.typography.bodyLarge)
+                Text(state.uploader, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (state.subscribers.isNotEmpty()) {
                     Text(
                         state.subscribers,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
             }
         }
-        if (state.channel != null) {
-            if (isSubscribed) {
-                OutlinedButton(onClick = onToggleSubscribe) { Text("Subscribed") }
-            } else {
-                Button(onClick = onToggleSubscribe) { Text("Subscribe") }
+        // Subscribe, then Watch later next to it, a pill of the same kind.
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.channel != null) {
+                if (isSubscribed) {
+                    OutlinedButton(onClick = onToggleSubscribe) { Text("Subscribed") }
+                } else {
+                    Button(onClick = onToggleSubscribe) { Text("Subscribe") }
+                }
             }
+            WatchLaterButton(savedForLater, onToggleWatchLater)
         }
-    }
-
-    // Actions on the video, like YouTube's row under the channel.
-    Row(Modifier.padding(top = 8.dp)) {
-        FilterChip(
-            selected = savedForLater,
-            onClick = onToggleWatchLater,
-            label = { Text(if (savedForLater) "Saved for later" else "Watch later") },
-            leadingIcon = {
-                Icon(
-                    if (savedForLater) BookmarkIcon else BookmarkBorderIcon,
-                    contentDescription = null,
-                    modifier = Modifier.size(FilterChipDefaults.IconSize),
-                )
-            },
-        )
     }
 
     DescriptionBox(state.stats, state.description, onLink)
@@ -903,10 +891,34 @@ private fun VideoDetails(
     }
 }
 
+/**
+ * Watch later, next to Subscribe and in the same outlined pill as Subscribed: the bookmark
+ * fills in once the video's saved. On a phone, where the channel's name needs the room, it's
+ * just the bookmark.
+ */
+@Composable
+private fun WatchLaterButton(saved: Boolean, onToggle: () -> Unit) {
+    val icon = if (saved) BookmarkIcon else BookmarkBorderIcon
+    val label = if (saved) "Saved" else "Watch later"
+    if (!isWideWindow()) {
+        OutlinedButton(onClick = onToggle, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(40.dp)) {
+            Icon(icon, contentDescription = if (saved) "Remove from Watch later" else "Save to Watch later", modifier = Modifier.size(ButtonDefaults.IconSize))
+        }
+        return
+    }
+    OutlinedButton(onClick = onToggle, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+        Text(label)
+    }
+}
+
 /** YouTube-style description: a tinted box with views and date, a few lines, tap for the rest. */
 @Composable
 private fun DescriptionBox(stats: String, description: Description?, onLink: (String) -> Unit) {
     val linkColor = MaterialTheme.colorScheme.primary
+    // About 10% white on black, like YouTube's.
+    val tint = pageTint(darkAlpha = 0.11f, lightAlpha = 0.05f)
     val text = remember(description, linkColor) { descriptionText(description, linkColor) }
     if (stats.isBlank() && text.isBlank()) return
     var expanded by rememberSaveable(text.text) { mutableStateOf(false) }
@@ -922,7 +934,7 @@ private fun DescriptionBox(stats: String, description: Description?, onLink: (St
             .fillMaxWidth()
             .padding(top = 12.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .background(tint)
             .clickable { expanded = !expanded }
             .padding(12.dp),
     ) {

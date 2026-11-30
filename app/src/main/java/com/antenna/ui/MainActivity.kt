@@ -154,7 +154,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             AntennaTheme {
-                val dock = remember { MiniPlayerDock { player.currentUrl != null } }
+                val dock = remember { MiniPlayerDock(isOpen = { player.currentUrl != null }, isFullSize = { player.expanded }) }
                 val config = LocalConfiguration.current
                 // A phone on its side has no room for anything but the video. A tablet held
                 // sideways does, so only go fullscreen there when asked to.
@@ -172,8 +172,9 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalMiniPlayerDock provides dock) {
                     // Test tags are resource ids for UI Automator (the smoke test).
                     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
-                        // The channel page shown over the tabs (opened from search, the feed or
-                        // the player); here so the player can open one too.
+                        // The channel page shown in place of a tab, with the tabs still along the
+                        // bottom (opened from search, the feed or the player); here so the player
+                        // can open one too.
                         var channel by rememberSaveable(stateSaver = ChannelSaver) { mutableStateOf<Channel?>(null) }
                         MainScreen(onOpenVideo = player::open, channel = channel, onChannelChange = { channel = it })
                         if (open) {
@@ -290,10 +291,34 @@ fun MainScreen(onOpenVideo: (String, OpenSource, Int) -> Unit, channel: Channel?
         }
         null -> Unit
     }
-    // A channel's page, shown instead of the tabs.
+    /**
+     * The tabs along the bottom, with the mini player's place above them: under the tab that's
+     * showing and under a channel's page, like YouTube's. On a channel's page a tab closes it.
+     */
+    val bottomBar = @Composable {
+        Column {
+            MiniPlayerSlot()
+            BottomTabs(
+                selected = tab.takeUnless { searching },
+                onSelect = { t ->
+                    // The tab that's showing, tapped again: its list back to the top.
+                    if (t == tab && !searching && channel == null) scrollToTop.tryEmit(Unit)
+                    onChannelChange(null)
+                    tab = t
+                    searching = false
+                },
+            )
+        }
+    }
+    // A channel's page, shown in place of the tab (or the search results) it was opened from.
     channel?.let { c ->
         BackHandler { onChannelChange(null) }
-        ChannelScreen(viewModel<ChannelViewModel>(), c, onBack = { onChannelChange(null) }, onOpenVideo = openFrom(OpenSource.Channel))
+        ChannelScreen(
+            viewModel<ChannelViewModel>(), c,
+            onBack = { onChannelChange(null) },
+            onOpenVideo = openFrom(OpenSource.Channel),
+            bottomBar = bottomBar,
+        )
         return
     }
     BackHandler(enabled = searching) { searching = false }
@@ -363,20 +388,7 @@ fun MainScreen(onOpenVideo: (String, OpenSource, Int) -> Unit, channel: Channel?
                 },
             )
         },
-        bottomBar = {
-            Column {
-                MiniPlayerSlot()
-                BottomTabs(
-                    selected = tab.takeUnless { searching },
-                    onSelect = { t ->
-                        // The tab that's showing, tapped again: its list back to the top.
-                        if (t == tab && !searching) scrollToTop.tryEmit(Unit)
-                        tab = t
-                        searching = false
-                    },
-                )
-            }
-        },
+        bottomBar = bottomBar,
     ) { padding ->
         val modifier = Modifier.padding(padding).fillMaxSize()
         CompositionLocalProvider(LocalScrollToTop provides scrollToTop) {
@@ -588,7 +600,8 @@ private fun SearchField(vm: SearchViewModel) {
                     .fillMaxWidth()
                     .heightIn(min = SearchFieldHeight)
                     .clip(CircleShape)
-                    .background(colors.surfaceContainerHigh)
+                    // A faint grey like YouTube's (about 16% white on black), not Material's bright one.
+                    .background(pageTint(darkAlpha = 0.18f, lightAlpha = 0.06f))
                     .padding(start = 16.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -642,7 +655,7 @@ private fun SearchResults(
             )
         }
 
-        VideoGrid(Modifier.fillMaxSize()) { wide ->
+        VideoGrid(Modifier.fillMaxSize(), preloadFrom = OpenSource.Search, videos = state.items) { wide ->
             videoItems(state.items, wide, onClick = { onOpenVideo(it.url, positionOf(state.items, it)) }, onChannelClick = onOpenChannel)
             if (state.loading || state.canLoadMore) {
                 fullWidthItem {

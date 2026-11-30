@@ -36,6 +36,9 @@ enum class GuessReason {
 
     /** Near the top of the Up next list of the video you're watching. */
     UpNext,
+
+    /** On screen near the top of a list you stopped scrolling ([GuessMoment.ListSettled]). */
+    OnScreen,
 }
 
 /** When a guess was made: each moment keeps its own score, so one that keeps missing stops fetching by itself. */
@@ -46,11 +49,20 @@ enum class GuessMoment {
     /** The video playing is near its end: what you'll open from its Up next list. */
     VideoEnding,
 
-    /** You picked a channel in the Subscriptions list: the video of it you'll open. */
+    /**
+     * You picked a channel in the Subscriptions list: the video of it you'll open. Older
+     * records only: its list stopping ([ListSettled]) now guesses that, with [leftOffOrNext].
+     */
     ChannelPicked,
 
     /** For you loaded afresh (pulled down, or back after a while): what's at its top. */
     ForYouLoaded,
+
+    /**
+     * A list stopped scrolling: the videos on screen in the places you usually tap there. Its
+     * guesses are scored by list ([Guess.list]) and by round, not by rank ([listFetches]).
+     */
+    ListSettled,
 }
 
 /** A video that could be guessed: where it came from, and how far down that list it is (0 at the top). */
@@ -70,6 +82,8 @@ data class Guess(
     /** Opened within [GuessLog.WINDOW_MS] of being guessed. */
     val used: Boolean = false,
     val moment: GuessMoment = GuessMoment.AppOpen,
+    /** The list it was on screen in ([GuessMoment.ListSettled]); null for the other moments. */
+    val list: OpenSource? = null,
 )
 
 /**
@@ -124,6 +138,20 @@ data class GuessLog(
         /** A rank's guesses are fetched while at least this share of its recent ones are opened. */
         const val FETCH_RATE = 0.2
 
+        /**
+         * How many from the top of a list are got ready when it stops scrolling, before your
+         * taps there say how deep you usually go; and the most, however deep that is.
+         */
+        const val LIST_GUESSES = 4
+        const val MAX_LIST_GUESSES = 6
+
+        /**
+         * A list's videos are fetched while at least this share of its recent rounds (the times
+         * it stopped with videos to get ready) had one of them opened. Lower than [FETCH_RATE]:
+         * a round gets several ready, and one opened is a hit.
+         */
+        const val LIST_FETCH_RATE = 0.1
+
         /** The usual wait for a video's details, before any has been measured (on the emulator: 1.2–1.4 s). */
         const val TYPICAL_DETAILS_MS = 1_300L
     }
@@ -134,6 +162,16 @@ fun Guess.settled(now: Long): Boolean = used || now - at > GuessLog.WINDOW_MS
 
 /** The videos guessed in the last [GuessLog.WINDOW_MS] that haven't been opened: not guessed again meanwhile. */
 fun GuessLog.unsettledIds(now: Long): Set<String> = guesses.filter { !it.settled(now) }.mapTo(HashSet()) { it.videoId }
+
+/**
+ * Not to be guessed when a list stops: the videos fetched in the last [GuessLog.WINDOW_MS]
+ * and not opened yet (they're ready), those a list stopping already guessed (its score counts
+ * each video once), and those opened meanwhile (the one playing, say). One the other moments
+ * only noted can still be fetched.
+ */
+fun GuessLog.readyOrOnScreenIds(now: Long): Set<String> =
+    guesses.filter { !it.settled(now) && (it.fetched || it.moment == GuessMoment.ListSettled) }.mapTo(HashSet()) { it.videoId } +
+        opens.filter { now - it.at in 0..GuessLog.WINDOW_MS }.map { it.videoId }
 
 // --- What to guess ---------------------------------------------------------------------
 
@@ -173,6 +211,26 @@ fun candidates(
 fun upNextCandidates(upNext: List<VideoItem>): List<Candidate> =
     upNext.take(PER_SOURCE).mapIndexed { i, v -> Candidate(v, GuessReason.UpNext, i) }
 
+/**
+ * The videos on screen in a list that stopped scrolling ([shown]: each with its place in the
+ * list, 0 at the top), in the first [depth] places, not finished: the places you tap most
+ * often in [source]'s list first ([TapPositions]).
+ */
+fun onScreenCandidates(
+    shown: List<Pair<VideoItem, Int>>,
+    source: OpenSource,
+    depth: Int,
+    history: Collection<WatchEntry>,
+    taps: TapPositions,
+): List<Candidate> {
+    val finished = history.filter { it.isWatched }.mapNotNullTo(HashSet()) { videoIdOf(it.video.url) }
+    return shown
+        .filter { (video, position) -> position in 0 until depth && videoIdOf(video.url).let { it != null && it !in finished } }
+        .sortedByDescending { (_, position) -> taps.share(source, position) }
+        .distinctBy { (video, _) -> videoIdOf(video.url) }
+        .map { (video, position) -> Candidate(video, GuessReason.OnScreen, position) }
+}
+
 /** The top of For you, as it loaded. */
 fun forYouCandidates(forYou: List<VideoItem>): List<Candidate> =
     forYou.take(PER_SOURCE).mapIndexed { i, v -> Candidate(v, GuessReason.ForYou, i) }
@@ -197,6 +255,14 @@ fun channelCandidates(channelUrl: String, history: Collection<WatchEntry>, feed:
         .map { Candidate(it, GuessReason.NewUpload, 0) }
     return (unfinished + next + newest).distinctBy { videoIdOf(it.video.url) }
 }
+
+/**
+ * With the channel at [channelUrl] picked in the Subscriptions list, whose videos are [list]:
+ * where you left off in it (one you started lately and didn't finish), else the one after the
+ * last you finished ([nextInLine]); null when there's neither. It can be anywhere in [list].
+ */
+fun leftOffOrNext(channelUrl: String, history: Collection<WatchEntry>, list: List<VideoItem>, now: Long): Candidate? =
+    channelCandidates(channelUrl, history, list, now).firstOrNull { it.reason != GuessReason.NewUpload }
 
 /** Started lately and between 5% and 90% of the way in. */
 private fun isUnfinished(e: WatchEntry, now: Long) =
@@ -270,7 +336,7 @@ private val GuessReason.list: OpenSource?
         GuessReason.UpNext -> OpenSource.UpNext
         GuessReason.WatchLater -> OpenSource.WatchLater
         GuessReason.NewUpload -> OpenSource.Subscriptions
-        GuessReason.Unfinished, GuessReason.NextInLine -> null
+        GuessReason.Unfinished, GuessReason.NextInLine, GuessReason.OnScreen -> null
     }
 
 // --- Where in a list you tap --------------------------------------------------------------
@@ -421,6 +487,31 @@ fun fetchCount(log: GuessLog, now: Long, moment: GuessMoment = GuessMoment.AppOp
     return count
 }
 
+/**
+ * The latest [GuessLog.RECENT] settled rounds of [list] stopping ([GuessMoment.ListSettled]:
+ * its guesses made together, fetched or only noted), newest first: whether one of each was opened.
+ */
+fun listRounds(log: GuessLog, list: OpenSource, now: Long): List<Boolean> = log.guesses
+    .filter { it.moment == GuessMoment.ListSettled && it.list == list }
+    .groupBy { it.at }
+    .filterValues { round -> round.all { it.settled(now) } }
+    .toList()
+    .sortedByDescending { (at, _) -> at }
+    .take(GuessLog.RECENT)
+    .map { (_, round) -> round.any { it.used } }
+
+/**
+ * Whether the videos on screen in [list] are fetched when it stops: while at least
+ * [GuessLog.LIST_FETCH_RATE] of its recent rounds had one opened, and before there are
+ * [GuessLog.MIN_SETTLED] of them. Not while paused. Like the other moments, it keeps guessing
+ * when it stops fetching, and starts again once those guesses would have been opened.
+ */
+fun listFetches(log: GuessLog, list: OpenSource, now: Long): Boolean {
+    if (now < log.pausedUntil) return false
+    val rounds = listRounds(log, list, now)
+    return rounds.size < GuessLog.MIN_SETTLED || rounds.count { it } >= GuessLog.LIST_FETCH_RATE * rounds.size
+}
+
 // --- Keeping score -----------------------------------------------------------------------
 
 fun GuessLog.guessed(new: List<Guess>, now: Long): GuessLog = copy(guesses = guesses + new).trimmed(now)
@@ -479,7 +570,12 @@ data class GuessStats(
     val moments: List<MomentScore> = emptyList(),
     /** The videos opened, and how many were ready, by where they were opened from (those recorded), the most first. */
     val bySource: List<SourceReady> = emptyList(),
+    /** For each list that has stopped with videos to get ready: whether it fetches now, and how its rounds went. */
+    val lists: List<ListScore> = emptyList(),
 )
+
+/** One list stopping ([GuessMoment.ListSettled]): whether it fetches now, and its latest settled rounds and how many had one opened. */
+data class ListScore(val list: OpenSource, val fetching: Boolean, val rounds: Int, val roundsUsed: Int)
 
 data class ReasonScore(val reason: GuessReason, val fetched: Int, val used: Int)
 
@@ -503,7 +599,8 @@ fun guessStats(log: GuessLog, now: Long): GuessStats {
         .filter { it.moment == moment && it.rank == 1 && it.settled(now) }.sortedByDescending { it.at }.take(GuessLog.RECENT)
     val recent = firstGuesses(GuessMoment.AppOpen)
     val moments = GuessMoment.entries
-        .filter { m -> m == GuessMoment.AppOpen || log.guesses.any { it.moment == m } }
+        // A list stopping is scored by list (lists); a picked channel is one of those now.
+        .filter { m -> m != GuessMoment.ListSettled && m != GuessMoment.ChannelPicked && (m == GuessMoment.AppOpen || log.guesses.any { it.moment == m }) }
         .map { m -> firstGuesses(m).let { r -> MomentScore(m, fetchCount(log, now, m), r.size, r.count { it.used }) } }
     return GuessStats(
         opened = opens.size,
@@ -524,6 +621,9 @@ fun guessStats(log: GuessLog, now: Long): GuessStats {
                 .map { (source, o) -> SourceReady(source, o.size, o.count { it.ready }, taps.usual(source)) }
         }
             .sortedWith(compareByDescending<SourceReady> { it.opened }.thenBy { it.source.ordinal }),
+        lists = log.guesses.mapNotNullTo(LinkedHashSet()) { g -> g.list.takeIf { g.moment == GuessMoment.ListSettled } }
+            .sortedBy { it.ordinal }
+            .map { list -> listRounds(log, list, now).let { r -> ListScore(list, listFetches(log, list, now), r.size, r.count { it }) } },
     )
 }
 
@@ -536,7 +636,8 @@ internal fun GuessLog.toJson(): String = JSONObject()
             guesses.forEach { g ->
                 put(
                     JSONObject().put("id", g.videoId).put("at", g.at).put("reason", g.reason.name).put("channel", g.channel)
-                        .put("rank", g.rank).put("fetched", g.fetched).put("used", g.used).put("moment", g.moment.name),
+                        .put("rank", g.rank).put("fetched", g.fetched).put("used", g.used).put("moment", g.moment.name)
+                        .put("list", g.list?.name ?: JSONObject.NULL),
                 )
             }
         },
@@ -574,6 +675,7 @@ internal fun guessLogFromJson(text: String): GuessLog {
                     used = g.optBoolean("used"),
                     // Older records were all made when the app opened.
                     moment = GuessMoment.entries.firstOrNull { it.name == g.optString("moment") } ?: GuessMoment.AppOpen,
+                    list = if (g.isNull("list")) null else OpenSource.entries.firstOrNull { it.name == g.optString("list") },
                 )
             }.getOrNull()
         },

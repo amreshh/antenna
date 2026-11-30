@@ -320,6 +320,86 @@ class GuessesTest {
         assertEquals(listOf(ReasonScore(ForYou, 3, 1), ReasonScore(Unfinished, 2, 2)), s.byReason)
     }
 
+    // --- A list stopping ----------------------------------------------------------------------
+
+    private fun onScreen(n: Int, at: Long, used: Boolean = false, fetched: Boolean = true, list: OpenSource = OpenSource.Channel) =
+        guess(n, at = at, reason = GuessReason.OnScreen, used = used, fetched = fetched).copy(moment = GuessMoment.ListSettled, list = list)
+
+    @Test
+    fun `a list that stops gets the videos on screen in its usual places ready, the places tapped most first`() {
+        val shown = (0..7).map { video(it + 1) to it } // 8 on screen, places 0 to 7
+        val history = listOf(watched(video(2), daysAgo = 1.0)) // finished: not guessed
+        // Before there are taps: the top ones, the higher the likelier.
+        val first = onScreenCandidates(shown, OpenSource.Channel, depth = 4, history, tapPositions(emptyList()))
+        assertEquals(listOf(id(1), id(3), id(4)), ids(first))
+        assertTrue(first.all { it.reason == GuessReason.OnScreen })
+        // Taps mostly at the third place: that one first.
+        val taps = tapPositions((1..10).map { Opened(id(50 + it), NOW, ready = false, source = OpenSource.Channel, position = 2) })
+        assertEquals(id(3), ids(onScreenCandidates(shown, OpenSource.Channel, depth = 4, history, taps)).first())
+        // Scrolled down past the usual places: nothing.
+        val further = (10..15).map { video(it) to it }
+        assertTrue(onScreenCandidates(further, OpenSource.Channel, depth = 4, emptyList(), taps).isEmpty())
+    }
+
+    @Test
+    fun `with a channel picked, where you left off in it comes first, wherever it is in its list`() {
+        val series = channelUrl("series")
+        val list = (1..12).map { upload(it, "series", daysOld = 20 - it) }.reversed() // newest first: video 12 on top
+        // Started video 3, far down the list, and didn't finish it.
+        val history = listOf(watched(list.first { it.url == video(3).url }, fraction = 0.4, daysAgo = 1.0))
+        val first = leftOffOrNext(series, history, list, NOW)!!
+        assertEquals(id(3), videoIdOf(first.video.url))
+        assertEquals(Unfinished, first.reason)
+        // Finished video 5 and nothing started since: the next one in line, video 6.
+        assertEquals(id(6), videoIdOf(leftOffOrNext(series, listOf(watched(list.first { it.url == video(5).url }, daysAgo = 2.0)), list, NOW)!!.video.url))
+        // Never watched: nothing (its newest is on screen anyway).
+        assertEquals(null, leftOffOrNext(series, emptyList(), list, NOW))
+    }
+
+    @Test
+    fun `a list fetches until its stops keep ending without one opened, and starts again once they would`() {
+        assertTrue(listFetches(GuessLog(), OpenSource.Channel, NOW))
+        // 20 stops on channel pages, 3 videos each, one opened in only one of them.
+        val missing = (0 until 20).flatMap { r ->
+            (1..3).map { k -> onScreen(r * 3 + k, at = NOW - 3 * hour + r * minute, used = r == 0 && k == 1) }
+        }
+        assertFalse(listFetches(GuessLog(guesses = missing), OpenSource.Channel, NOW))
+        val rounds = listRounds(GuessLog(guesses = missing), OpenSource.Channel, NOW)
+        assertEquals(20, rounds.size)
+        assertEquals(1, rounds.count { it })
+        // Each list keeps its own score.
+        assertTrue(listFetches(GuessLog(guesses = missing), OpenSource.Search, NOW))
+        // Still guessed without fetching; 3 of the next 6 stops would have been right.
+        val newer = (0 until 6).map { r -> onScreen(200 + r, at = NOW - 2 * hour + r * minute, used = r % 2 == 0, fetched = false) }
+        assertTrue(listFetches(GuessLog(guesses = missing + newer), OpenSource.Channel, NOW)) // 3 of the last 20
+        // Nothing while paused, and stops not over yet don't count.
+        assertFalse(listFetches(GuessLog(pausedUntil = NOW + hour), OpenSource.Channel, NOW))
+        assertTrue(listRounds(GuessLog(guesses = listOf(onScreen(1, at = NOW - minute))), OpenSource.Channel, NOW).isEmpty())
+    }
+
+    @Test
+    fun `a list stopping skips videos ready, already guessed on screen or just opened, not ones only noted elsewhere`() {
+        val log = GuessLog(
+            guesses = listOf(
+                guess(1, at = NOW - minute), // fetched when For you loaded: ready
+                guess(2, at = NOW - minute, fetched = false), // only noted: can still be fetched
+                onScreen(3, at = NOW - minute, fetched = false), // a list stopping already guessed it
+                guess(4, at = NOW - hour), // fetched too long ago
+            ),
+            opens = listOf(Opened(id(5), NOW - 2 * minute, ready = false), Opened(id(6), NOW - hour, ready = false)), // 5 is playing
+        )
+        assertEquals(setOf(id(1), id(3), id(5)), log.readyOrOnScreenIds(NOW))
+    }
+
+    @Test
+    fun `the Analytics numbers for each list that stopped`() {
+        val guesses = (0 until 10).map { r -> onScreen(r + 1, at = NOW - 2 * hour + r * minute, used = r < 4) } +
+            onScreen(40, at = NOW - hour, list = OpenSource.Search)
+        val s = guessStats(GuessLog(guesses), NOW)
+        assertEquals(listOf(ListScore(OpenSource.Search, true, 1, 0), ListScore(OpenSource.Channel, true, 10, 4)), s.lists)
+        assertTrue(s.moments.none { it.moment == GuessMoment.ListSettled })
+    }
+
     @Test
     fun `the log reads back as it was written, and a bad record is left out`() {
         val log = GuessLog(
@@ -327,17 +407,19 @@ class GuessesTest {
                 guess(1, channel = channelUrl("a"), used = true),
                 guess(2, reason = Unfinished, rank = 2, fetched = false).copy(moment = GuessMoment.ChannelPicked),
                 guess(3, reason = GuessReason.UpNext).copy(moment = GuessMoment.VideoEnding),
+                onScreen(4, at = NOW - hour, list = OpenSource.Search),
             ),
             opens = listOf(Opened(id(1), NOW, ready = true, detailsMs = 120, source = OpenSource.UpNext, position = 3), Opened(id(2), NOW, ready = false)),
             pausedUntil = NOW + hour,
         )
         assertEquals(log, guessLogFromJson(log.toJson()))
         val damaged = log.toJson().replace("\"Unfinished\"", "\"NoSuchReason\"")
-        assertEquals(2, guessLogFromJson(damaged).guesses.size)
+        assertEquals(3, guessLogFromJson(damaged).guesses.size)
         // Older records had no moment or source: the app opening, and not known.
         val old = guessLogFromJson("""{"guesses":[{"id":"${id(1)}","at":1,"reason":"ForYou","channel":"c","rank":1,"fetched":true,"used":false}],""" +
             """"opens":[{"id":"${id(1)}","at":2,"ready":false,"details":-1}],"pausedUntil":0}""")
         assertEquals(GuessMoment.AppOpen, old.guesses.single().moment)
+        assertEquals(null, old.guesses.single().list)
         assertEquals(null, old.opens.single().source)
         assertEquals(-1, old.opens.single().position)
     }

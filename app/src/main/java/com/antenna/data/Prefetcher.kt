@@ -26,8 +26,10 @@ import java.util.concurrent.ConcurrentHashMap
  * video starts is fetching its details and links (1–3 s; buffering is a fraction of that),
  * so at the moments you're about to pick one it guesses a few (Guesses.kt) and fetches their
  * details: only those, a few small requests each, never any video. The moments: the app
- * opening, the video playing nearing its end (its Up next list), picking a channel in the
- * Subscriptions list, and For you loading afresh. Each keeps its own score.
+ * opening, the video playing nearing its end (its Up next list), For you loading afresh, and
+ * any list of videos stopping scrolling: what's on screen in the places you usually tap there,
+ * and with a channel picked in the Subscriptions list, where you left off in it. Each keeps
+ * its own score, and a list stopping keeps one for each list.
  *
  * Every guess is checked against what you open, fetched or not, and kept with the score in
  * a file in the app's files (nothing leaves the phone). That decides what's guessed, and
@@ -99,17 +101,36 @@ class Prefetcher private constructor(context: Context) {
         rankCandidates(upNextCandidates(upNext), entries, log, now)
     }
 
-    /**
-     * You picked the channel at [channelUrl] in the Subscriptions list, whose videos are in
-     * [feed]: likely, where you left off in it, or the next in line, or its newest.
-     */
-    fun onChannelPicked(channelUrl: String, feed: List<VideoItem>) = roundAt(GuessMoment.ChannelPicked, list = null) { entries, _, now ->
-        channelCandidates(channelUrl, entries, feed, now)
-    }
-
     /** For you loaded afresh, as [list]: you're likely to open one at its top. */
     fun onForYouLoaded(list: List<VideoItem>) = roundAt(GuessMoment.ForYouLoaded, OpenSource.ForYou) { entries, log, now ->
         rankCandidates(forYouCandidates(list), entries, log, now)
+    }
+
+    /**
+     * A list of videos from [source] stopped scrolling, with [shown] on screen (each with its
+     * place in the list): the ones in the places you usually tap there get ready, as many as
+     * your taps there usually go deep (TapPositions.depth), while that list's rounds keep
+     * having one opened ([listFetches]). With [channel] picked in the Subscriptions list,
+     * whose videos are [list], first where you left off in it, or the next in line
+     * ([leftOffOrNext]), wherever it is in the list.
+     */
+    fun onListSettled(source: OpenSource, shown: List<Pair<VideoItem, Int>>, channel: String? = null, list: List<VideoItem> = emptyList()) {
+        if (!prefs.prefetch || shown.isEmpty()) return
+        work.launch {
+            history.awaitLoaded()
+            val now = System.currentTimeMillis()
+            val log = withContext(oneAtATime) { _log.value }
+            val taps = tapPositions(log.opens)
+            val depth = taps.depth(source, GuessLog.LIST_GUESSES, GuessLog.MAX_LIST_GUESSES)
+            val skip = log.readyOrOnScreenIds(now)
+            val entries = history.entries.value.values
+            val first = channel?.let { leftOffOrNext(it, entries, list, now) }
+            val picks = (listOfNotNull(first) + onScreenCandidates(shown, source, depth, entries, taps))
+                .distinctBy { videoIdOf(it.video.url) }
+                .filter { it.video.notIn(skip) }
+            val fetch = if (listFetches(log, source, now)) picks.size else 0
+            fetchGuesses(GuessMoment.ListSettled, picks, log, now, fetch, list = source)
+        }
     }
 
     /**
@@ -133,15 +154,24 @@ class Prefetcher private constructor(context: Context) {
     /** Not a video already guessed, and still waiting to be opened. */
     private fun VideoItem.notIn(guessed: Set<String>): Boolean = videoIdOf(url)?.let { it !in guessed } == true
 
-    /** Notes [picks] as guesses at [moment], and fetches as many as its score says ([fetchCount]). */
-    private suspend fun fetchGuesses(moment: GuessMoment, picks: List<Candidate>, log: GuessLog, now: Long) {
+    /**
+     * Notes [picks] as guesses at [moment] (from [list], for a list stopping), and fetches the
+     * first [fetch]: by default as many as the moment's score says ([fetchCount]).
+     */
+    private suspend fun fetchGuesses(
+        moment: GuessMoment,
+        picks: List<Candidate>,
+        log: GuessLog,
+        now: Long,
+        fetch: Int = fetchCount(log, now, moment),
+        list: OpenSource? = null,
+    ) {
         if (picks.isEmpty()) return
-        val fetch = fetchCount(log, now, moment)
         val guesses = picks.mapIndexed { i, c ->
-            Guess(videoIdOf(c.video.url)!!, now, c.reason, c.video.channelKey(), rank = i + 1, fetched = i < fetch, moment = moment)
+            Guess(videoIdOf(c.video.url)!!, now, c.reason, c.video.channelKey(), rank = i + 1, fetched = i < fetch, moment = moment, list = list)
         }
         change { it.guessed(guesses, now) }
-        Log.i(TAG, "$moment: guessed ${guesses.joinToString { "${it.videoId} (${it.reason})" }}; fetching $fetch")
+        Log.i(TAG, "$moment${list?.let { " ($it)" }.orEmpty()}: guessed ${guesses.joinToString { "${it.videoId} (${it.reason})" }}; fetching $fetch")
         guesses.filter { it.fetched }.forEachIndexed { i, g ->
             try {
                 YouTubeRepository.prefetch(watchUrl(g.videoId))
