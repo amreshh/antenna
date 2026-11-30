@@ -97,12 +97,16 @@
 - **Likely videos start sooner:** most of the wait when a video starts is fetching its details
   and links, so at the moments you're about to pick a video, it guesses the likeliest and
   fetches their details, never any video:
+  - **when you stop scrolling a list** (For you, Subscriptions, search results, a channel's
+    page, Watch later, History) for a second: the videos on screen in the places you usually
+    tap there, as deep as your taps there go (4 to begin with, at most 6). With a channel
+    picked in the Subscriptions list, first where you left off in it (a video you started),
+    else the one after the last you finished, wherever it is in the list. Each list keeps its
+    own score: one where you keep stopping without opening any of them stops fetching;
   - **when the app opens:** up to 3 (one you didn't finish, the newest in Watch later, the top
     of For you, new uploads, and the next video of a channel you're working through in order),
     ranked by which channels you watch at this time of day;
   - **near the end of a video:** the top of its Up next list;
-  - **when you pick a channel** in the Subscriptions list: where you left off in it (a video you
-    started), else the one after the last you finished, else its newest;
   - **when For you loads afresh:** its top.
 
   It keeps score at each moment on its own: every guess is checked against what you open,
@@ -112,7 +116,7 @@
   spread over the top four, it guesses four (and ranks a place you often tap higher). It keeps guessing without fetching, and starts again once
   they'd be right. Analytics shows how it's doing (Ready before you tapped), with how many of
   the videos you opened were ready by where you opened them, and Settings turns it off.
-- **Watch later:** save any video from its ⋮ menu, or with Watch later under the one you're
+- **Watch later:** save any video from its ⋮ menu, or with Watch later next to Subscribe on the one you're
   watching. The Watch later tab lists them, newest first; Remove watched clears the ones
   you've finished.
 - Share a YouTube link to Antenna, or open youtube.com / youtu.be video links with it, to play it.
@@ -123,7 +127,7 @@
 
 - **Search** (the magnifier at the top) with suggestions as you type and infinite scroll. Tap a
   result's channel avatar to open the channel: its subscriber count, a Subscribe button and
-  all its videos.
+  all its videos. The tabs stay along the bottom, under the mini player, like YouTube's.
 - **Subscriptions with no account:** tap Subscribe on any video. The Subscriptions tab shows the
   newest uploads from all your channels (pull down to refresh). It opens straight away with the
   feed as it last loaded, while the fresh one loads. Videos show their length, like everywhere

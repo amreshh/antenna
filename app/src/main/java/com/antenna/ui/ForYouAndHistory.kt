@@ -36,6 +36,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.antenna.data.OpenSource
 import com.antenna.data.Channel
 import com.antenna.data.FeedRepository
 import com.antenna.data.ForYouFeedbackStore
@@ -410,7 +411,7 @@ fun ForYouTab(
                         "The more you watch, the better it gets.",
                 )
             } else {
-                VideoGrid(Modifier.fillMaxSize()) { wide ->
+                VideoGrid(Modifier.fillMaxSize(), preloadFrom = OpenSource.ForYou, videos = items) { wide ->
                     videoItems(
                         items,
                         wide,
@@ -445,7 +446,7 @@ fun WatchLaterTab(onOpenVideo: OpenVideo, modifier: Modifier = Modifier) {
         )
         return
     }
-    VideoGrid(modifier) { wide ->
+    VideoGrid(modifier, preloadFrom = OpenSource.WatchLater, videos = videos) { wide ->
         videoItems(
             videos,
             wide,
@@ -473,8 +474,8 @@ fun HistoryTab(onOpenVideo: OpenVideo, modifier: Modifier = Modifier) {
         EmptyMessage("No history yet", "Videos you watch will show up here.", modifier)
         return
     }
-    VideoGrid(modifier) { wide ->
-        val videos = sorted.map { it.video }
+    val videos = remember(sorted) { sorted.map { it.video } }
+    VideoGrid(modifier, preloadFrom = OpenSource.History, videos = videos) { wide ->
         videoItems(
             videos,
             wide,

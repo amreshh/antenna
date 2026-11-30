@@ -13,6 +13,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
+/**
+ * A faint neutral grey for a box on the page, like YouTube's: the text colour at [darkAlpha]
+ * on black, or [lightAlpha] on white (where the same share looks heavier). Material's own
+ * container greys are a lot brighter in dark mode.
+ */
+@Composable
+internal fun pageTint(darkAlpha: Float, lightAlpha: Float): Color =
+    MaterialTheme.colorScheme.onBackground.copy(alpha = if (isSystemInDarkTheme()) darkAlpha else lightAlpha)
+
 @Composable
 fun AntennaTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()

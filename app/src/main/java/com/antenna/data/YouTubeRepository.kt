@@ -195,7 +195,8 @@ object YouTubeRepository {
     private val recentInfo = object : LinkedHashMap<String, Pair<Long, StreamInfo>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, StreamInfo>>) = size > INFO_KEPT
     }
-    private const val INFO_KEPT = 8
+    // Room for what a list stopping gets ready (up to 6) next to the other guesses and Up next's way back.
+    private const val INFO_KEPT = 12
     private const val INFO_KEEP_MS = 30 * 60 * 1000L
 
     /** Details being fetched ahead, by video id (guarded by [recentInfo]). */

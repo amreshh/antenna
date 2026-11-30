@@ -7,6 +7,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.lazy.grid.LazyGridLayoutInfo
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.antenna.data.OpenSource
+import com.antenna.data.Prefetcher
 import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
@@ -104,13 +114,23 @@ internal fun ScrollsToTop(state: LazyGridState) {
 
 /**
  * The video list used by every tab: one column of rows on phones, a grid of
- * thumbnail cards on wider screens.
+ * thumbnail cards on wider screens. With [preloadFrom], the list of [videos] opened from
+ * there: when it stops scrolling, the ones on screen in the places you usually tap there get
+ * ready ([PreloadsOnScreen]), and with [pickedChannel] (the Subscriptions list's) where you
+ * left off in it.
  */
 @Composable
-internal fun VideoGrid(modifier: Modifier = Modifier, content: LazyGridScope.(wide: Boolean) -> Unit) {
+internal fun VideoGrid(
+    modifier: Modifier = Modifier,
+    preloadFrom: OpenSource? = null,
+    videos: List<VideoItem> = emptyList(),
+    pickedChannel: String? = null,
+    content: LazyGridScope.(wide: Boolean) -> Unit,
+) {
     val wide = isWideWindow()
     val state = rememberLazyGridState()
     ScrollsToTop(state)
+    if (preloadFrom != null) PreloadsOnScreen(state, preloadFrom, videos, pickedChannel)
     LazyVerticalGrid(
         columns = if (wide) GridCells.Adaptive(minSize = 300.dp) else GridCells.Fixed(1),
         modifier = modifier,
@@ -120,6 +140,42 @@ internal fun VideoGrid(modifier: Modifier = Modifier, content: LazyGridScope.(wi
         verticalArrangement = Arrangement.spacedBy(if (wide) 20.dp else 0.dp),
     ) { content(wide) }
 }
+
+/** How long a list has to stay still before the videos on screen get ready: you've stopped to pick. */
+private const val SETTLE_MS = 1_000L
+
+/**
+ * Tells Prefetcher when the list in [state] has stayed still for [SETTLE_MS] (on screen and
+ * not covered by the full-size player): which of [videos], from [source], are on screen, each
+ * with its place in the list, and the [channel] they're of when one is picked. Again each
+ * time it stops somewhere else, or shows another channel.
+ */
+@Composable
+private fun PreloadsOnScreen(state: LazyGridState, source: OpenSource, videos: List<VideoItem>, channel: String?) {
+    val context = LocalContext.current
+    val dock = LocalMiniPlayerDock.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val current by rememberUpdatedState(videos)
+    LaunchedEffect(state, source, channel, lifecycle) {
+        val prefetcher = Prefetcher.get(context)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            snapshotFlow { if (state.isScrollInProgress || dock.covered) null else onScreenKeys(state.layoutInfo) }
+                .distinctUntilChanged()
+                .collectLatest { keys ->
+                    if (keys.isNullOrEmpty()) return@collectLatest
+                    delay(SETTLE_MS)
+                    val shown = current.mapIndexedNotNull { i, v -> if (v.url in keys) v to i else null }
+                    prefetcher.onListSettled(source, shown, channel, current)
+                }
+        }
+    }
+}
+
+/** The keys of the items at least half on screen (the videos' are their links). */
+private fun onScreenKeys(info: LazyGridLayoutInfo): Set<Any> =
+    info.visibleItemsInfo
+        .filter { it.offset.y + it.size.height / 2 in info.viewportStartOffset..info.viewportEndOffset }
+        .mapTo(HashSet()) { it.key }
 
 /** Headers, errors and spinners take up the whole width of the grid. */
 internal fun LazyGridScope.fullWidthItem(key: Any? = null, content: @Composable () -> Unit) =

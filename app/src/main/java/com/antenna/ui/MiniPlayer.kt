@@ -235,15 +235,18 @@ internal fun Modifier.moveAndResize(mini: FloatingMini, sheet: SheetState): Modi
  * on phones, keeps the screen's content clear of it.
  */
 @Stable
-internal class MiniPlayerDock(private val isOpen: () -> Boolean) {
+internal class MiniPlayerDock(private val isOpen: () -> Boolean, private val isFullSize: () -> Boolean = { false }) {
     /** Whether a video is open, so screens should leave room for the mini player. */
     val visible: Boolean get() = isOpen()
+
+    /** Whether the player is full size, covering the screens: what they show isn't being looked at. */
+    val covered: Boolean get() = isOpen() && isFullSize()
 
     /** The slot's top edge, in the window's coordinates; null until a screen has shown one. */
     var top by mutableStateOf<Int?>(null)
 }
 
-internal val LocalMiniPlayerDock = staticCompositionLocalOf { MiniPlayerDock { false } }
+internal val LocalMiniPlayerDock = staticCompositionLocalOf { MiniPlayerDock(isOpen = { false }) }
 
 /**
  * Room for the mini player, while a video is open. Nothing otherwise, and nothing on big

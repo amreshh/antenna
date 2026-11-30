@@ -5,11 +5,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import com.antenna.data.OpenSource
 import com.antenna.data.SeenUploads
 import com.antenna.data.channelsWithNewUploads
 import com.antenna.data.newActivityOrder
-import com.antenna.data.Prefetcher
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.produceState
@@ -87,9 +86,6 @@ import com.antenna.data.WatchHistoryStore
 import com.antenna.data.channelFeed
 import com.antenna.data.videoIdOf
 
-/** How long a channel stays picked before Prefetcher guesses its next video: not for channels passed through. */
-private const val CHANNEL_PICK_SETTLE_MS = 1_500L
-
 /** How the channel list next to the feed is ordered. */
 private enum class ChannelSort(val label: String) {
     /** Channels with uploads you haven't seen first, then the rest; newest upload first, like YouTube's "New activity". */
@@ -143,13 +139,6 @@ fun FeedTab(
     LaunchedEffect(selected, selectedIds) {
         if (selected != null && selectedIds != null) seenUploads.markSeen(selected, selectedIds)
     }
-    // A channel picked, and still picked a moment later (not passed through): you're likely to
-    // open one of its videos, so Prefetcher guesses which.
-    LaunchedEffect(selected) {
-        val channel = selected ?: return@LaunchedEffect
-        delay(CHANNEL_PICK_SETTLE_MS)
-        Prefetcher.get(context).onChannelPicked(channel, state.items)
-    }
     /**
      * The channel picked while it had new uploads: in the New activity order it stays with the
      * new ones while it's open, so it doesn't drop away under your finger, and goes down with
@@ -183,6 +172,7 @@ fun FeedTab(
             onRefresh = vm::refresh, onOpenVideo = onOpenVideo, onOpenChannel = onOpenChannel,
             onVideoShown = vm::lengthWanted,
             more = more,
+            pickedChannel = selected,
             onLoadMore = { selected?.let(vm::loadMoreVideos) },
             modifier = m,
         )
@@ -401,6 +391,8 @@ private fun FeedGrid(
     onOpenChannel: (Channel) -> Unit,
     onVideoShown: (VideoItem) -> Unit,
     more: ChannelVideos?,
+    /** The channel picked in the list (its url), or null for all of them. */
+    pickedChannel: String?,
     onLoadMore: () -> Unit,
     modifier: Modifier,
 ) {
@@ -416,7 +408,8 @@ private fun FeedGrid(
                     shortItems(shorts, onClick = { onOpenVideo(it.url, -1) }) // a grid of its own: not counted with the list's places
                 }
             } else {
-                VideoGrid(Modifier.weight(1f)) { wide ->
+                // A channel picked and stayed on: where you left off in it gets ready too, wherever it is.
+                VideoGrid(Modifier.weight(1f), preloadFrom = OpenSource.Subscriptions, videos = videos, pickedChannel = pickedChannel) { wide ->
                     feedStatus(state, inset = if (wide) 0.dp else 16.dp)
                     videoItems(
                         videos, wide,
