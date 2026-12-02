@@ -290,28 +290,32 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     /**
      * A video tapped in a list ([source], at [position] in it): it replaces whatever is
-     * playing, and Back minimizes it.
+     * playing, and Back minimizes it. If it can't be played, what the list said about it
+     * (its title, channel and thumbnail) still shows.
      */
-    fun open(url: String, source: OpenSource, position: Int = -1) {
+    fun open(video: VideoItem, source: OpenSource, position: Int = -1) = open(video.url, source, position, video)
+
+    /** Opens the video at [url]: a link from another app has only that, a list also its [video]. */
+    fun open(url: String, source: OpenSource, position: Int = -1, video: VideoItem? = null) {
         if (url.sameVideoAs(currentUrl)) {
             expand()
             return
         }
         backStack.clear()
         opened(url, source, position)
-        show(url, addToBackStack = false)
+        show(url, addToBackStack = false, video = video)
         expand()
     }
 
     /**
-     * A video in Up next (at [position] in it), a link from another app, or another video
-     * linked in the description ([source]): the video that's playing goes on the back stack,
-     * so Back returns to it.
+     * A video in Up next (at [position] in it, [video] as the list has it), a link from another
+     * app, or another video linked in the description ([source]): the video that's playing
+     * goes on the back stack, so Back returns to it.
      */
-    fun openLink(url: String, source: OpenSource, position: Int = -1) {
+    fun openLink(url: String, source: OpenSource, position: Int = -1, video: VideoItem? = null) {
         if (!url.sameVideoAs(currentUrl)) {
             opened(url, source, position)
-            show(url, addToBackStack = true)
+            show(url, addToBackStack = true, video = video)
         }
         expand()
     }
@@ -465,7 +469,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     fun retry() {
         val url = currentUrl ?: return
         if (currentInfo == null) {
-            show(url, addToBackStack = false)
+            show(url, addToBackStack = false, video = (uiState as? PlayerUiState.Error)?.video)
             return
         }
         refreshes = 0
@@ -482,7 +486,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             try {
-                val info = YouTubeRepository.streamInfo(url, fresh = true)
+                val info = YouTubeRepository.details(url, fresh = true).info
                 if (url != currentUrl) return@launch
                 val (source, available) = pickStreams(info, chosenQuality)
                 if (url != currentUrl) return@launch
@@ -521,7 +525,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     // --- Loading ---------------------------------------------------------------------
 
-    private fun show(url: String, addToBackStack: Boolean, autoplay: Boolean = true) {
+    /** Opens [url]: [video] is what the list it was tapped in says about it, if it was. */
+    private fun show(url: String, addToBackStack: Boolean, autoplay: Boolean = true, video: VideoItem? = null) {
         endSpan() // before the video's gone
         saveProgress()
         if (addToBackStack) currentUrl?.let { backStack.addLast(it) }
@@ -548,16 +553,19 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         player.stop()
         player.clearMediaItems()
         uiState = PlayerUiState.Loading
-        loadJob = viewModelScope.launch { load(url, autoplay) }
+        val listed = video?.takeIf { url.sameVideoAs(it.url) }
+        loadJob = viewModelScope.launch { load(url, autoplay, listed) }
     }
 
-    private suspend fun load(url: String, autoplay: Boolean) {
+    /** Loads [url]'s details and streams; [listed] is what's shown if it can't be played. */
+    private suspend fun load(url: String, autoplay: Boolean, listed: VideoItem?) {
         try {
             coroutineScope<Unit> {
                 // Look up sponsor segments in parallel with stream extraction.
                 val segmentsLookup = async { lookUpSegments(url) }
 
-                val info = YouTubeRepository.streamInfo(url)
+                val details = YouTubeRepository.details(url)
+                val info = details.info
                 val video = info.toVideoItem()
                 val related = info.relatedItems.filterIsInstance<StreamInfoItem>().map { it.toVideoItem() }
                 currentVideo = video
@@ -601,6 +609,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                         .filter { it.isNotBlank() }
                         .joinToString(" · "),
                     description = info.description,
+                    aiLabel = details.aiLabel,
                 )
                 uiState = ready
 
@@ -609,7 +618,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            uiState = PlayerUiState.Error(e.readable())
+            uiState = PlayerUiState.Error(e.readable(), video = listed, membersOnly = e.isMembersOnly(), canRetry = e.canRetry())
         }
     }
 

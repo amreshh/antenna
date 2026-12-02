@@ -152,7 +152,9 @@ fun channelFeed(feed: List<VideoItem>, tab: List<VideoItem>): List<VideoItem> {
         exact[i]?.let { time = maxOf(time, it) }
     }
     val inTab = tab.mapIndexed { i, v ->
-        inFeed[ids[i]] ?: v.copy(uploadedAtMs = if (below[i] <= above[i]) v.uploadedAtMs.coerceIn(below[i], above[i]) else v.uploadedAtMs)
+        // The feed's, but members-only if the tab says so: the feed can't tell.
+        inFeed[ids[i]]?.let { if (v.membersOnly) it.copy(membersOnly = true) else it }
+            ?: v.copy(uploadedAtMs = if (below[i] <= above[i]) v.uploadedAtMs.coerceIn(below[i], above[i]) else v.uploadedAtMs)
     }
     val tabIds = ids.toHashSet()
     val feedOnly = feed.filter { videoIdOf(it.url) !in tabIds } // Shorts, live streams, uploads since the tab loaded

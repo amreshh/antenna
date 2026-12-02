@@ -405,7 +405,7 @@ private fun FeedGrid(
             if (showShorts) {
                 ShortsGrid(Modifier.weight(1f)) {
                     feedStatus(state, inset = 0.dp)
-                    shortItems(shorts, onClick = { onOpenVideo(it.url, -1) }) // a grid of its own: not counted with the list's places
+                    shortItems(shorts, onClick = { onOpenVideo(it, -1) }) // a grid of its own: not counted with the list's places
                 }
             } else {
                 // A channel picked and stayed on: where you left off in it gets ready too, wherever it is.
@@ -413,7 +413,7 @@ private fun FeedGrid(
                     feedStatus(state, inset = if (wide) 0.dp else 16.dp)
                     videoItems(
                         videos, wide,
-                        onClick = { onOpenVideo(it.url, positionOf(videos, it)) },
+                        onClick = { onOpenVideo(it, positionOf(videos, it)) },
                         onChannelClick = onOpenChannel,
                         onShown = onVideoShown,
                     )

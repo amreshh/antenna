@@ -263,9 +263,9 @@ internal val ChannelSaver = listSaver<Channel?, String?>(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(onOpenVideo: (String, OpenSource, Int) -> Unit, channel: Channel?, onChannelChange: (Channel?) -> Unit) {
+fun MainScreen(onOpenVideo: (VideoItem, OpenSource, Int) -> Unit, channel: Channel?, onChannelChange: (Channel?) -> Unit) {
     /** Opens a video, noting where from (the watch log's "Where you open videos"). */
-    fun openFrom(source: OpenSource): OpenVideo = { url, position -> onOpenVideo(url, source, position) }
+    fun openFrom(source: OpenSource): OpenVideo = { video, position -> onOpenVideo(video, source, position) }
     var tab by rememberSaveable { mutableStateOf(Tab.ForYou) }
     var overlay by rememberSaveable { mutableStateOf<Overlay?>(null) }
     /** Search (the magnifier in the top bar): shown in place of the current tab. */
@@ -656,7 +656,7 @@ private fun SearchResults(
         }
 
         VideoGrid(Modifier.fillMaxSize(), preloadFrom = OpenSource.Search, videos = state.items) { wide ->
-            videoItems(state.items, wide, onClick = { onOpenVideo(it.url, positionOf(state.items, it)) }, onChannelClick = onOpenChannel)
+            videoItems(state.items, wide, onClick = { onOpenVideo(it, positionOf(state.items, it)) }, onChannelClick = onOpenChannel)
             if (state.loading || state.canLoadMore) {
                 fullWidthItem {
                     if (state.canLoadMore && !state.loading) {

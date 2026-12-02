@@ -1,10 +1,14 @@
 package com.antenna.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.exceptions.PaidContentException
 import org.schabi.newpipe.extractor.exceptions.ParsingException
+import org.schabi.newpipe.extractor.exceptions.PrivateContentException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import java.net.UnknownHostException
 
@@ -57,6 +61,22 @@ class TextTest {
             "Can't reach YouTube. Check your internet connection.",
             UnknownHostException("www.youtube.com").readable(),
         )
+    }
+
+    @Test
+    fun `members-only videos are told from paid ones, and neither offers Try again`() {
+        // NewPipe's messages for the two
+        val members = PaidContentException("This video is only available for members of the channel of this video")
+        val paid = PaidContentException("This video is a paid video")
+        assertTrue(members.isMembersOnly())
+        assertFalse(paid.isMembersOnly())
+        assertEquals("Only the channel's paying members can watch this video.", members.readable())
+        assertEquals("This video has to be bought or rented on YouTube.", paid.readable())
+        assertFalse(members.canRetry())
+        assertFalse(paid.canRetry())
+        assertFalse(PrivateContentException("This video is private").canRetry())
+        assertTrue(UnknownHostException("www.youtube.com").canRetry())
+        assertTrue(ContentNotAvailableException("Got error: \"Something went wrong\"").canRetry())
     }
 
     @Test
