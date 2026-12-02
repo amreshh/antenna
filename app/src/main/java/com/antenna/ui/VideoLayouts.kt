@@ -19,6 +19,7 @@ import com.antenna.data.OpenSource
 import com.antenna.data.Prefetcher
 import android.widget.Toast
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.materialIcon
 import androidx.compose.material.icons.materialPath
@@ -231,10 +232,11 @@ internal fun LazyGridScope.videoItems(
 }
 
 /**
- * Opens the video at [url], tapped at [position] in its list (0 at the top; -1 when it isn't
- * known): Prefetcher learns how far down each list you tap.
+ * Opens [video], tapped at [position] in its list (0 at the top; -1 when it isn't known):
+ * Prefetcher learns how far down each list you tap. The player shows what the list says about
+ * the video (its title, channel and thumbnail) if it can't play it.
  */
-internal typealias OpenVideo = (url: String, position: Int) -> Unit
+internal typealias OpenVideo = (video: VideoItem, position: Int) -> Unit
 
 /** Where [item] is in [items] when it's tapped (-1 if it's gone meanwhile): for [OpenVideo]. */
 internal fun positionOf(items: List<VideoItem>, item: VideoItem): Int = items.indexOfFirst { it.url == item.url }
@@ -411,7 +413,31 @@ internal fun VideoThumbnail(item: VideoItem, entry: WatchEntry?, modifier: Modif
                     .padding(horizontal = 4.dp, vertical = 1.dp),
             )
         }
+        if (item.membersOnly) MembersOnlyBadge(Modifier.align(Alignment.TopStart).padding(top = 6.dp, start = 4.dp))
         WatchProgress(entry, Modifier.align(Alignment.BottomStart))
+    }
+}
+
+/**
+ * "Members only" on a thumbnail, in the corner across from its length and in the same dark
+ * pill: only the channel's paying members can watch the video, so it won't play here.
+ */
+@Composable
+private fun MembersOnlyBadge(modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+            .padding(start = 3.dp, end = 4.dp, top = 1.dp, bottom = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
+        Text(
+            "Members only",
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            modifier = Modifier.padding(start = 3.dp),
+        )
     }
 }
 
@@ -473,6 +499,7 @@ internal fun ShortCard(item: VideoItem, onClick: () -> Unit) {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
             )
+            if (item.membersOnly) MembersOnlyBadge(Modifier.align(Alignment.TopStart).padding(top = 6.dp, start = 4.dp))
             WatchProgress(entry, Modifier.align(Alignment.BottomStart))
         }
         Text(

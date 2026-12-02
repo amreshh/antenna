@@ -21,6 +21,7 @@ import org.schabi.newpipe.extractor.exceptions.PrivateContentException
 import org.schabi.newpipe.extractor.exceptions.ParsingException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
+import org.schabi.newpipe.extractor.exceptions.YoutubeMusicPremiumContentException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -148,7 +149,10 @@ internal fun Throwable.readable(): String = when (this) {
     is ParsingException if message.orEmpty().startsWith("Got HTML document") -> LIMITED
     is AgeRestrictedContentException -> "This video is age-restricted, which needs a signed-in account."
     is GeographicRestrictionException -> "This video isn't available in your country."
-    is PaidContentException -> "This video is only for paying members."
+    is PaidContentException ->
+        if (isMembersOnly()) "Only the channel's paying members can watch this video."
+        else "This video has to be bought or rented on YouTube."
+    is YoutubeMusicPremiumContentException -> "This video is only for YouTube Music Premium subscribers."
     is PrivateContentException -> "This video is private."
     // YouTube's own reason is quoted in the message: "This video is unavailable", "…removed by the uploader"
     is ContentNotAvailableException ->
@@ -156,4 +160,21 @@ internal fun Throwable.readable(): String = when (this) {
     is UnknownHostException, is ConnectException, is SocketTimeoutException ->
         "Can't reach YouTube. Check your internet connection."
     else -> "${javaClass.simpleName}: ${message ?: "unknown error"}"
+}
+
+/**
+ * YouTube said only the channel's paying members can watch the video. NewPipe throws the same
+ * exception for videos you have to buy or rent, with another message.
+ */
+internal fun Throwable.isMembersOnly(): Boolean =
+    this is PaidContentException && message.orEmpty().contains("members", ignoreCase = true)
+
+/**
+ * Whether trying again might help: not when YouTube said this video can't be watched without
+ * an account or payment, or here at all (members only, private, age-restricted…).
+ */
+internal fun Throwable.canRetry(): Boolean = when (this) {
+    is PaidContentException, is YoutubeMusicPremiumContentException, is PrivateContentException,
+    is AgeRestrictedContentException, is GeographicRestrictionException -> false
+    else -> true
 }

@@ -229,7 +229,7 @@ class ForYouViewModel(app: Application) : AndroidViewModel(app) {
     /** [video]'s up next list ([id] is its id): kept from before, or fetched with its details (then opening it is quick). */
     private suspend fun upNextOf(id: String, video: VideoItem): List<VideoItem> {
         upNext[id]?.let { return it }
-        val info = YouTubeRepository.streamInfo(video.url)
+        val info = YouTubeRepository.details(video.url).info
         return info.relatedItems.filterIsInstance<StreamInfoItem>().map { it.toVideoItem() }
             .also { upNext[id] = it }
     }
@@ -415,7 +415,7 @@ fun ForYouTab(
                     videoItems(
                         items,
                         wide,
-                        onClick = { onOpenVideo(it.url, positionOf(items, it)) },
+                        onClick = { onOpenVideo(it, positionOf(items, it)) },
                         onChannelClick = onOpenChannel,
                         onShown = vm::onShown,
                         moreOptions = moreOptions,
@@ -450,7 +450,7 @@ fun WatchLaterTab(onOpenVideo: OpenVideo, modifier: Modifier = Modifier) {
         videoItems(
             videos,
             wide,
-            onClick = { onOpenVideo(it.url, positionOf(videos, it)) },
+            onClick = { onOpenVideo(it, positionOf(videos, it)) },
             trailing = { video ->
                 IconButton(onClick = { store.remove(video.url) }) {
                     Icon(Icons.Default.Close, contentDescription = "Remove from Watch later")
@@ -479,7 +479,7 @@ fun HistoryTab(onOpenVideo: OpenVideo, modifier: Modifier = Modifier) {
         videoItems(
             videos,
             wide,
-            onClick = { onOpenVideo(it.url, positionOf(videos, it)) },
+            onClick = { onOpenVideo(it, positionOf(videos, it)) },
             trailing = { video ->
                 // With what else was recorded about it (the watch log, the app's guesses).
                 IconButton(onClick = { forgetWatched(context, video.url) }) {

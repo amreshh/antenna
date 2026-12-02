@@ -82,6 +82,14 @@ class WatchHistoryFilesTest {
         assertEquals(emptyList<SkippedSegment>(), read.entries.getValue(id(2)).skipped)
     }
 
+    @Test
+    fun `members-only videos stay members-only, and only they are marked`() {
+        val h = mapOf(id(4) to watched(video(4), related = listOf(video(5).copy(membersOnly = true), video(6))))
+        val read = decodeHistory(encodeHistory(h), encodeRelated(h)).entries.getValue(id(4))
+        assertEquals(listOf(true, false), read.related.map { it.membersOnly })
+        assertFalse(encodeHistory(h).contains("members")) // not written for the others
+    }
+
     @Test(expected = Exception::class)
     fun `a file that isn't a history at all is an error`() {
         decodeHistory("{\"truncated\": ", related = null)

@@ -411,6 +411,7 @@ internal fun VideoItem.toJson(): JSONObject = JSONObject()
     .put("uploadedText", uploadedText ?: JSONObject.NULL)
     .put("channelUrl", channelUrl ?: JSONObject.NULL)
     .put("avatar", channelAvatarUrl ?: JSONObject.NULL)
+    .apply { if (membersOnly) put("members", true) } // only for the few that are
 
 internal fun videoFromJson(o: JSONObject) = VideoItem(
     url = o.getString("url"),
@@ -422,6 +423,7 @@ internal fun videoFromJson(o: JSONObject) = VideoItem(
     uploadedText = o.optStringOrNull("uploadedText"),
     channelUrl = o.optStringOrNull("channelUrl"),
     channelAvatarUrl = o.optStringOrNull("avatar"),
+    membersOnly = o.optBoolean("members"),
 )
 
 /** The string at [key], or null when it's missing or null (older files lack newer keys). */

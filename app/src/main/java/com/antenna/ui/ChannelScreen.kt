@@ -98,7 +98,7 @@ fun ChannelScreen(
                 }
             }
 
-            videoItems(state.items, wide, onClick = { onOpenVideo(it.url, positionOf(state.items, it)) })
+            videoItems(state.items, wide, onClick = { onOpenVideo(it, positionOf(state.items, it)) })
 
             if (state.loading || state.canLoadMore) {
                 fullWidthItem(key = "more") {

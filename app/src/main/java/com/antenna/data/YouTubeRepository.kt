@@ -20,6 +20,7 @@ import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.stream.ContentAvailability
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
@@ -40,6 +41,12 @@ data class VideoItem(
     val channelUrl: String? = null,
     /** The uploader's avatar, when the list it came from has one (search results do). */
     val channelAvatarUrl: String? = null,
+    /**
+     * Only the channel's paying members can watch it ("Members only", or "Members first" until
+     * it's public), as the list it came from says: search results, channel pages and Up next
+     * do. Channels' RSS feeds (the Subscriptions feed) leave such videos out.
+     */
+    val membersOnly: Boolean = false,
 ) {
     /**
      * A YouTube Short. The Subscriptions feed (channels' RSS) links them as
@@ -144,7 +151,7 @@ object YouTubeRepository {
      * Back through Up next doesn't fetch them again; [fresh] fetches them anyway (new links,
      * after a playback error). Links last some hours, far longer than they're kept.
      */
-    suspend fun streamInfo(url: String, fresh: Boolean = false): StreamInfo {
+    suspend fun details(url: String, fresh: Boolean = false): VideoDetails {
         val id = videoIdOf(url)
         if (!fresh && id != null) {
             kept(id)?.let { return it }
@@ -164,7 +171,7 @@ object YouTubeRepository {
 
     /**
      * Fetches a video's details before it's opened (Prefetcher's guesses), kept like any
-     * other's. [streamInfo] waits for one that's still on its way.
+     * other's. [details] waits for one that's still on its way.
      */
     suspend fun prefetch(url: String) {
         val id = videoIdOf(url) ?: return
@@ -180,27 +187,34 @@ object YouTubeRepository {
     }
 
     /** A video's details fetched in the last [INFO_KEEP_MS], if they're kept. */
-    private fun kept(id: String): StreamInfo? = synchronized(recentInfo) {
+    private fun kept(id: String): VideoDetails? = synchronized(recentInfo) {
         recentInfo[id]?.takeIf { System.currentTimeMillis() - it.first < INFO_KEEP_MS }?.second
     }
 
-    private fun fetchInfo(url: String, id: String?): StreamInfo {
+    /**
+     * Fetches the details, as StreamInfo.getInfo(youtube, url) does, but with an extractor of
+     * its own: it has the page data YouTube's "Made with AI" label is in, which NewPipe doesn't read.
+     */
+    private fun fetchInfo(url: String, id: String?): VideoDetails {
         val now = System.currentTimeMillis()
-        return StreamInfo.getInfo(youtube, url).also { info ->
-            if (id != null) synchronized(recentInfo) { recentInfo[id] = now to info }
+        val extractor = youtube.getStreamExtractor(url)
+        val info = StreamInfo.getInfo(extractor)
+        val aiLabel = extractor.pageData()?.let(::aiLabelIn)
+        return VideoDetails(info, aiLabel).also { details ->
+            if (id != null) synchronized(recentInfo) { recentInfo[id] = now to details }
         }
     }
 
     /** The last [INFO_KEPT] videos' details, by id, with when they were fetched; least recently used first. */
-    private val recentInfo = object : LinkedHashMap<String, Pair<Long, StreamInfo>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, StreamInfo>>) = size > INFO_KEPT
+    private val recentInfo = object : LinkedHashMap<String, Pair<Long, VideoDetails>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, VideoDetails>>) = size > INFO_KEPT
     }
     // Room for what a list stopping gets ready (up to 6) next to the other guesses and Up next's way back.
     private const val INFO_KEPT = 12
     private const val INFO_KEEP_MS = 30 * 60 * 1000L
 
     /** Details being fetched ahead, by video id (guarded by [recentInfo]). */
-    private val fetching = HashMap<String, Deferred<StreamInfo>>()
+    private val fetching = HashMap<String, Deferred<VideoDetails>>()
 
     /** Fetches ahead keep going even if what started them stops waiting: they're kept for whoever opens the video. */
     private val ahead = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -213,6 +227,9 @@ object YouTubeRepository {
     }
 }
 
+/** A video's details and stream links ([info]), and YouTube's "Made with AI" label if it has one. */
+class VideoDetails(val info: StreamInfo, val aiLabel: AiLabel?)
+
 /** Shared by search results and the subscription feed. */
 fun StreamInfoItem.toVideoItem(fallbackUploader: String = ""): VideoItem = VideoItem(
     url = url,
@@ -224,6 +241,8 @@ fun StreamInfoItem.toVideoItem(fallbackUploader: String = ""): VideoItem = Video
     uploadedText = textualUploadDate,
     channelUrl = uploaderUrl?.let(::normalizeChannelUrl),
     channelAvatarUrl = uploaderAvatars.pick(CHANNEL_AVATAR_HEIGHT),
+    // YouTube's "Members only" badge (also on "Members first" videos)
+    membersOnly = contentAvailability == ContentAvailability.MEMBERSHIP,
 )
 
 /** The video currently being played, in the same shape as list items. */

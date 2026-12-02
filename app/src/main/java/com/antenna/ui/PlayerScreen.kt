@@ -28,6 +28,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +49,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.Spacer
@@ -101,6 +105,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import com.antenna.data.AiLabel
 import com.antenna.data.Channel
 import com.antenna.data.OpenSource
 import com.antenna.data.VideoItem
@@ -128,7 +133,18 @@ private val FullVideoInset = 16.dp
 
 sealed interface PlayerUiState {
     data object Loading : PlayerUiState
-    data class Error(val message: String) : PlayerUiState
+
+    /** The video can't be played: why ([message]), shown over its thumbnail ([Unplayable]). */
+    data class Error(
+        val message: String,
+        /** The video as the list it was tapped in has it (title, channel, thumbnail); null for a link. */
+        val video: VideoItem? = null,
+        /** Only the channel's paying members can watch it. */
+        val membersOnly: Boolean = false,
+        /** Whether Try again might help: not for a members-only or private video, say. */
+        val canRetry: Boolean = true,
+    ) : PlayerUiState
+
     data class Ready(
         val title: String,
         val uploader: String,
@@ -148,6 +164,8 @@ sealed interface PlayerUiState {
         val stats: String = "",
         /** As YouTube sends it (HTML with links); shown by [DescriptionBox]. */
         val description: Description? = null,
+        /** YouTube's "Made with AI" label, when the video has it; shown under the title. */
+        val aiLabel: AiLabel? = null,
     ) : PlayerUiState
 }
 
@@ -188,7 +206,10 @@ internal fun PlayerSheet(
     sheet.onSettle = { expanded -> if (expanded) vm.expand() else vm.minimize() }
     // Also opens the sheet (it starts out minimized) when a video is first opened.
     LaunchedEffect(vm.expanded) { sheet.animateTo(if (vm.expanded) 0f else 1f) }
-    BackHandler(enabled = vm.expanded) { vm.back() }
+    // Full size, Back is the player's. Android gives Back to the handler added last, so it's
+    // added each time the player expands: a screen opened since (search, a channel's page)
+    // would otherwise take it, out of sight under the player.
+    if (vm.expanded) BackHandler { vm.back() }
 
     // Keep the screen on while a video plays, not while it's paused.
     val view = LocalView.current
@@ -222,6 +243,7 @@ internal fun PlayerSheet(
     val mini = rememberFloatingMini()
     sheet.expandsByDrag = !floating
     val ready = state as? PlayerUiState.Ready
+    val unplayable = state as? PlayerUiState.Error
     val related = ready?.related.orEmpty()
     // The sponsor segments, drawn on the seek bar and the progress lines.
     val barSegments = ready?.segments.orEmpty()
@@ -235,7 +257,8 @@ internal fun PlayerSheet(
         Column(Modifier.padding(16.dp)) {
             when (state) {
                 PlayerUiState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                is PlayerUiState.Error -> ErrorMessage(state.message, onRetry = vm::retry)
+                // Why it can't play is on the video (Unplayable); here, what it is, if that's known.
+                is PlayerUiState.Error -> state.video?.let { UnplayableDetails(it, onOpenChannel) }
                 is PlayerUiState.Ready -> {
                     // A playback error keeps the details: the video may play after Try again.
                     vm.playbackError?.let { ErrorMessage(it, onRetry = vm::retry, Modifier.padding(bottom = 12.dp)) }
@@ -257,7 +280,7 @@ internal fun PlayerSheet(
                 modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
             )
             related.forEachIndexed { i, item ->
-                VideoRow(item, onClick = { vm.openLink(item.url, OpenSource.UpNext, position = i) }, trailing = { VideoMenu(item) })
+                VideoRow(item, onClick = { vm.openLink(item.url, OpenSource.UpNext, position = i, video = item) }, trailing = { VideoMenu(item) })
             }
         }
     }
@@ -333,8 +356,10 @@ internal fun PlayerSheet(
                         update = { view ->
                             (view.tag as? SeekBarSegments)?.show(barSegments, barDuration)
                             // Only the full-size player has controls; minimized, a tap opens it.
-                            view.useController = atTop
-                            if (!atTop) view.hideController()
+                            // None for a video that can't play: there's nothing to control.
+                            val controls = atTop && unplayable == null
+                            view.useController = controls
+                            if (!controls) view.hideController()
                             view.setFullscreenButtonState(fullscreen)
                             view.setFullscreenButtonClickListener(
                                 if (showFullscreenButton) PlayerView.FullscreenButtonClickListener { vm.toggleFullscreen() }
@@ -347,6 +372,16 @@ internal fun PlayerSheet(
                         onRelease = { it.player = null },
                         modifier = Modifier.fillMaxSize(),
                     )
+                    // Instead of a black box: the video's thumbnail and why it can't play.
+                    unplayable?.let { error ->
+                        Unplayable(
+                            error,
+                            thumbnail = error.video?.thumbnailUrl ?: vm.currentUrl?.let(::thumbnailOf),
+                            showText = atTop,
+                            onRetry = vm::retry,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                     settingsMenu?.let { anchor ->
                         SettingsMenu(
                             anchor = anchor,
@@ -403,7 +438,8 @@ internal fun PlayerSheet(
                 } else if (showMini && !fullscreen) {
                     val (title, subtitle) = when (state) {
                         PlayerUiState.Loading -> "Loading…" to ""
-                        is PlayerUiState.Error -> "Can't play this video" to state.message
+                        is PlayerUiState.Error ->
+                            (state.video?.title ?: "Can't play this video") to (if (state.membersOnly) "Members only" else state.message)
                         is PlayerUiState.Ready -> state.title to state.uploader
                     }
                     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
@@ -786,6 +822,149 @@ private fun ErrorMessage(message: String, onRetry: () -> Unit, modifier: Modifie
     }
 }
 
+/**
+ * Over a video that can't be played, where it would play: its thumbnail, dimmed, and why
+ * (tagged for the smoke test), with Try again when that might help. A members-only video
+ * says so under a lock. Minimized, just the thumbnail ([showText] false).
+ */
+@Composable
+private fun Unplayable(
+    error: PlayerUiState.Error,
+    thumbnail: String?,
+    showText: Boolean,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+        AsyncImage(
+            model = thumbnail,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alpha = 0.3f,
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (!showText) return@Box
+        Column(
+            Modifier.widthIn(max = 480.dp).padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (error.membersOnly) {
+                Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                Text(
+                    "Members only",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                )
+            }
+            Text(
+                error.message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.85f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.testTag(TAG_ERROR),
+            )
+            if (error.canRetry) {
+                OutlinedButton(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                    modifier = Modifier.padding(top = 12.dp),
+                ) { Text("Try again") }
+            }
+        }
+    }
+}
+
+/** YouTube's thumbnail for the video at [url] (its 16:9 picture is the middle of it), when no list gave one. */
+private fun thumbnailOf(url: String): String? = videoIdOf(url)?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+
+/** Under a video that can't be played: what it is, as the list it was tapped in has it. */
+@Composable
+private fun UnplayableDetails(video: VideoItem, onOpenChannel: (Channel) -> Unit) {
+    Text(video.title, style = MaterialTheme.typography.titleMedium)
+    if (video.uploader.isNotBlank()) {
+        val channel = video.channelUrl?.let { Channel(it, video.uploader, video.channelAvatarUrl) }
+        ChannelLine(channel, video.uploader, subscribers = "", onOpenChannel, Modifier.padding(top = 12.dp))
+    }
+}
+
+/** The uploader's avatar and name (and subscribers), which open the channel's page when it's known. */
+@Composable
+private fun ChannelLine(
+    channel: Channel?,
+    name: String,
+    subscribers: String,
+    onOpenChannel: (Channel) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(24.dp))
+            .then(
+                if (channel == null) Modifier
+                else Modifier.clickable(onClickLabel = "Open the channel") { onOpenChannel(channel) },
+            )
+            .padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ChannelAvatar(channel?.avatarUrl, Modifier.size(40.dp))
+        Column {
+            Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subscribers.isNotEmpty()) {
+                Text(
+                    subscribers,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * YouTube's "Made with AI" label, under the title: the label in a pill, then what it means
+ * ("Sounds or visuals were altered or fully generated."), in YouTube's words.
+ */
+@Composable
+private fun AiLabelLine(label: AiLabel, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .clip(CircleShape)
+                .background(pageTint(darkAlpha = 0.11f, lightAlpha = 0.05f))
+                .padding(start = 8.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(SparklesIcon, contentDescription = null, modifier = Modifier.size(14.dp))
+            Text(label.header, style = MaterialTheme.typography.labelMedium, maxLines = 1, modifier = Modifier.padding(start = 4.dp))
+        }
+        if (label.text.isNotBlank()) {
+            Text(
+                label.text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        }
+    }
+}
+
+/** Material's "auto awesome" icon (sparkles), the usual sign for AI (the core icon set doesn't have it). */
+private val SparklesIcon: ImageVector by lazy {
+    materialIcon(name = "Filled.AutoAwesome") {
+        addPath(
+            addPathNodes(
+                "M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5" +
+                    "L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z",
+            ),
+            fill = SolidColor(Color.Black),
+        )
+    }
+}
+
 private fun lerp(start: Int, stop: Int, fraction: Float): Int = (start + (stop - start) * fraction).roundToInt()
 
 @Composable
@@ -801,43 +980,14 @@ private fun VideoDetails(
     onRetrySegments: () -> Unit,
 ) {
     Text(state.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag(TAG_TITLE))
+    state.aiLabel?.let { AiLabelLine(it, Modifier.padding(top = 8.dp)) }
     Row(
         Modifier.fillMaxWidth().padding(top = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // The avatar and name open the channel's page.
-        val channel = state.channel
-        Row(
-            Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(24.dp))
-                .then(
-                    if (channel == null) Modifier
-                    else Modifier.clickable(onClickLabel = "Open the channel") { onOpenChannel(channel) },
-                )
-                .padding(end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            AsyncImage(
-                model = channel?.avatarUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(40.dp).clip(CircleShape),
-            )
-            Column {
-                Text(state.uploader, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (state.subscribers.isNotEmpty()) {
-                    Text(
-                        state.subscribers,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
+        ChannelLine(state.channel, state.uploader, state.subscribers, onOpenChannel, Modifier.weight(1f))
         // Subscribe, then Watch later next to it, a pill of the same kind.
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.channel != null) {

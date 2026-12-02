@@ -61,6 +61,13 @@ class ChannelFeedTest {
     }
 
     @Test
+    fun `a video the tab says is members-only stays so, though the feed can't tell`() {
+        val feed = listOf(fromFeed(1, 1.0), fromFeed(2, 2.0))
+        val tab = listOf(fromTab(1, 1.0).copy(membersOnly = true), fromTab(2, 2.0), fromTab(3, 3.0).copy(membersOnly = true))
+        assertEquals(listOf(true, false, true), channelFeed(feed, tab).map { it.membersOnly })
+    }
+
+    @Test
     fun `with no tab loaded, it's the feed`() {
         val feed = listOf(fromFeed(1, 1.0), fromFeed(2, 2.0, short = true))
         assertEquals(feed, channelFeed(feed, emptyList()))

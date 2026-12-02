@@ -67,6 +67,18 @@
   next one on its own, and it pauses for calls and when you unplug your headphones. While the
   controls are hidden, a thin line along the bottom of the video shows how far in you are,
   with the sponsor segments in green.
+- **Made with AI:** when YouTube labels a video "Made with AI" (the creator said so, or YouTube
+  did), the label shows under its title, with what it means in YouTube's words ("Sounds or
+  visuals were altered or fully generated"). It's read from the page data that comes with the
+  video's details anyway, so it costs no extra request. Creators only have to label realistic
+  videos, so many AI-made ones don't have it, and YouTube's lists don't say, so it shows once
+  a video is opened.
+- **Videos that can't play** show their thumbnail, dimmed, with why on it, instead of a black
+  box, and Try again only when that might help. **Members-only** videos (only the channel's
+  paying members can watch them, and Antenna has no account) have a "Members only" badge on
+  their thumbnail in search results, on channel pages, in Up next and For you. Channels' RSS
+  feeds, which the Subscriptions feed is made from, leave them out; the ones from a picked
+  channel's Videos tab have the badge.
 - **Mini player, like YouTube:** swipe the video down (or press Back) and it shrinks into a
   bar above the tabs and keeps playing while you search and browse. Tap it or swipe it up to
   bring it back; it has play/pause and close buttons. Leaving the app pauses it. On tablets it's
@@ -376,6 +388,7 @@ app/src/main/java/com/antenna/
 ├── App.kt                        sets up the shared OkHttp client + NewPipe.init
 ├── net/OkHttpDownloader.kt       HTTP layer used by NewPipeExtractor
 ├── data/YouTubeRepository.kt     search, pagination, stream info
+├── data/AiLabel.kt               YouTube's "Made with AI" label, from the video's page data
 ├── data/Prefs.kt                 settings (skip categories, max quality)
 ├── data/Subscriptions.kt         local subscription store + Takeout CSV import
 ├── data/FeedRepository.kt        builds the feed (channel RSS, falls back to the Videos tab), pages a channel's Videos tab
