@@ -57,8 +57,6 @@ data class WatchStats(
     val videos: Int,
     val watchedMs: Long,
     val channels: Int,
-    /** Share of videos watched to the end (WatchEntry.isWatched), 0…1. */
-    val finishedShare: Float,
     /** Every channel, the one you've spent the most time on first. */
     val topChannels: List<ChannelTime>,
     /** Channels you subscribe to, and the rest. */
@@ -248,9 +246,6 @@ fun analytics(
     )
 }
 
-fun watchStats(history: Collection<WatchEntry>, zone: ZoneId = ZoneId.systemDefault()): WatchStats =
-    statsOf(history.map { Facts(it, zone, emptySet(), emptyMap()) }, emptySet())
-
 /** When the day [daysBack] days before [now]'s (0: today) started. */
 private fun startOfDay(now: Long, zone: ZoneId, daysBack: Long): Long =
     Instant.ofEpochMilli(now).atZone(zone).toLocalDate().minusDays(daysBack).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -384,7 +379,6 @@ private fun statsOf(facts: List<Facts>, subscribed: Set<String>): WatchStats {
         videos = facts.size,
         watchedMs = facts.sumOf { it.watchedMs },
         channels = channels.size,
-        finishedShare = if (facts.isEmpty()) 0f else completion[0].toFloat() / facts.size,
         topChannels = channels.values.sortedWith(compareByDescending<ChannelTime> { it.watchedMs }.thenBy { it.name.lowercase() }),
         subscribed = share(fromSubscribed),
         notSubscribed = share(fromOthers),

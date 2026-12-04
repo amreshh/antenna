@@ -27,7 +27,7 @@ sealed interface ChannelCheck {
     data class Gone(val message: String) : ChannelCheck
 
     /** Couldn't tell (no connection, YouTube limiting requests, not available here…): it's kept. */
-    data class Unknown(val message: String) : ChannelCheck
+    data object Unknown : ChannelCheck
 }
 
 /** Why a channel would be removed by the cleanup. */
@@ -87,7 +87,7 @@ object SubscriptionCleanup {
             }
             ChannelCheck.Uploads(tabs.mapNotNull { newestOf(ChannelTabInfo.getInfo(youtube, it).relatedItems) }.maxOrNull())
         } catch (e: Exception) {
-            if (isGone(e)) ChannelCheck.Gone(youtubeMessage(e)) else ChannelCheck.Unknown(e.message ?: e.javaClass.simpleName)
+            if (isGone(e)) ChannelCheck.Gone(youtubeMessage(e)) else ChannelCheck.Unknown
         }
     }
 

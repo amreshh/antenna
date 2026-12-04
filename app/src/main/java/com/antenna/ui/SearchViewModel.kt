@@ -22,6 +22,7 @@ import org.schabi.newpipe.extractor.exceptions.ParsingException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import org.schabi.newpipe.extractor.exceptions.YoutubeMusicPremiumContentException
+import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -168,6 +169,13 @@ internal fun Throwable.readable(): String = when (this) {
  */
 internal fun Throwable.isMembersOnly(): Boolean =
     this is PaidContentException && message.orEmpty().contains("members", ignoreCase = true)
+
+/**
+ * The connection failed (there's none, or it dropped or timed out) rather than YouTube saying
+ * no: worth trying again once the device is back online. The network layer throws
+ * IOExceptions for those (now and then inside another); YouTube's answers come as NewPipe's own.
+ */
+internal fun Throwable.isConnectionProblem(): Boolean = generateSequence(this) { it.cause }.any { it is IOException }
 
 /**
  * Whether trying again might help: not when YouTube said this video can't be watched without
