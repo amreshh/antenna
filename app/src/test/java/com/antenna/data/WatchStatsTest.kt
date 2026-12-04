@@ -15,7 +15,8 @@ import java.time.ZoneOffset
 class WatchStatsTest {
 
     private val utc = ZoneOffset.UTC
-    private fun stats(vararg entries: WatchEntry) = watchStats(entries.toList(), utc)
+    /** The numbers for all of [entries], as the tab works them out with nothing picked. */
+    private fun stats(vararg entries: WatchEntry) = analytics(entries.toList(), filters = emptyList(), now = NOW, zone = utc).all
     private val tenMin = 600_000L
 
     @Test
@@ -28,7 +29,7 @@ class WatchStatsTest {
         assertEquals(3, s.videos)
         assertEquals(tenMin + tenMin / 2 + tenMin / 20, s.watchedMs)
         assertEquals(2, s.channels)
-        assertEquals(1f / 3, s.finishedShare, 1e-6f)
+        assertEquals(1, s.completion[0]) // finished
     }
 
     @Test
@@ -95,7 +96,7 @@ class WatchStatsTest {
     fun `no history, no numbers`() {
         val s = stats()
         assertEquals(0, s.videos)
-        assertEquals(0f, s.finishedShare)
+        assertEquals(listOf(0, 0, 0, 0), s.completion)
         assertEquals(0L, s.watchedMs)
     }
 

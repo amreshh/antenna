@@ -98,11 +98,6 @@ class ForYouFeedbackStore private constructor(context: Context) {
         if (entry.videoId in _feedback.value.notInterested) save(_feedback.value.copy(notInterested = _feedback.value.notInterested - entry.videoId))
     }
 
-    @Synchronized
-    fun clearNotInterested() {
-        if (_feedback.value.notInterested.isNotEmpty()) save(_feedback.value.copy(notInterested = emptyMap()))
-    }
-
     /** Don't recommend [video]'s channel. Returns what was saved (for Undo), or null when the video has no channel. */
     @Synchronized
     fun hideChannel(video: VideoItem, now: Long = System.currentTimeMillis()): HiddenChannel? {

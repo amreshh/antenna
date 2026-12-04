@@ -56,7 +56,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import com.antenna.net.Connectivity
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
@@ -108,6 +112,18 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private val sponsorBlock = SponsorBlockClient(App.http)
     private val prefetcher = Prefetcher.get(app)
     private val watchLog = WatchLogStore.get(app)
+    private val connectivity = Connectivity.get(app)
+
+    /**
+     * The open video failed for want of a connection: its page didn't load, or it stopped and
+     * couldn't get going again. How many times the device had come online
+     * ([Connectivity.comebacks]) when the attempt that failed began, so it tries again the
+     * next time ([retryWhenOnline]); null when nothing's waiting for that.
+     */
+    private val waitingForNetwork = MutableStateFlow<Int?>(null)
+
+    /** Whether the open video plays once it's loaded: not when it came back paused, after Android ended the app. */
+    private var playWhenLoaded = true
 
     /** Where the videos opened since the app started were opened from, by id: for the watch log. */
     private val sources = HashMap<String, OpenSource>()
@@ -358,6 +374,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         refreshJob?.cancel()
         refreshes = 0
         playbackError = null
+        waitingForNetwork.value = null
         segments = emptyList()
         allowed.clear()
         backStack.clear()
@@ -452,7 +469,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
      * a server that stayed unavailable through PatientRetryPolicy's retries) gets fresh links
      * from YouTube, often from another server, and carries on from the same spot, up to
      * [MAX_REFRESHES] times. YouTube's links also expire after some hours, which this covers
-     * when a long-paused video is played again. Anything else is shown, with Try again.
+     * when a long-paused video is played again. Anything else is shown, with Try again; a lost
+     * connection also tries again by itself once the device is back online ([retryWhenOnline]).
      */
     private fun onPlaybackError(error: PlaybackException) {
         // Media3's ERROR_CODE_IO_* codes, 2000-2999: network and HTTP problems.
@@ -462,6 +480,12 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             refreshStreams()
         } else {
             playbackError = "Playback failed (${error.errorCodeName}): ${error.cause?.message ?: error.message}"
+            // The connection, rather than the links: it carries on once the device is back online.
+            if (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+            ) {
+                waitingForNetwork.value = connectivity.comebacks.value
+            }
         }
     }
 
@@ -484,6 +508,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         val position = player.currentPosition
         val playWhenReady = play ?: player.playWhenReady
         refreshJob?.cancel()
+        waitingForNetwork.value = null
+        val since = connectivity.comebacks.value
         refreshJob = viewModelScope.launch {
             try {
                 val info = YouTubeRepository.details(url, fresh = true).info
@@ -499,8 +525,34 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 throw e
             } catch (e: Exception) {
                 playbackError = e.readable()
+                if (e.isConnectionProblem()) waitingForNetwork.value = since
             }
         }
+    }
+
+    /**
+     * After the open video failed for want of a connection, tries again by itself as soon as
+     * the device comes (back) online ([Connectivity.comebacks]). Only while the app's on the
+     * screen ([runWhileStarted]): back on it, it tries then, if the device came online meanwhile.
+     */
+    private suspend fun retryWhenOnline() {
+        combine(waitingForNetwork, connectivity.comebacks) { since, now -> since != null && now != since }
+            .distinctUntilChanged()
+            .collect { online -> if (online) retryByItself() }
+    }
+
+    /** The device came (back) online: the page loads again, or the video carries on where it stopped, playing or paused as it was. */
+    private fun retryByItself() {
+        if (waitingForNetwork.value == null) return
+        waitingForNetwork.value = null
+        val url = currentUrl ?: return
+        if (currentInfo == null) {
+            show(url, addToBackStack = false, autoplay = playWhenLoaded, video = (uiState as? PlayerUiState.Error)?.video)
+            return
+        }
+        refreshes = 0
+        playbackError = null
+        refreshStreams()
     }
 
     fun playPause() {
@@ -540,6 +592,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         refreshJob?.cancel()
         refreshes = 0
         playbackError = null
+        waitingForNetwork.value = null
+        playWhenLoaded = autoplay
         segments = emptyList()
         allowed.clear()
         saved[STATE_URL] = url
@@ -559,6 +613,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     /** Loads [url]'s details and streams; [listed] is what's shown if it can't be played. */
     private suspend fun load(url: String, autoplay: Boolean, listed: VideoItem?) {
+        val since = connectivity.comebacks.value
         try {
             coroutineScope<Unit> {
                 // Look up sponsor segments in parallel with stream extraction.
@@ -619,6 +674,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             throw e
         } catch (e: Exception) {
             uiState = PlayerUiState.Error(e.readable(), video = listed, membersOnly = e.isMembersOnly(), canRetry = e.canRetry())
+            if (e.isConnectionProblem()) waitingForNetwork.value = since // it loads once the device is back online
         }
     }
 
@@ -686,11 +742,13 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     // --- While the app is on screen ---------------------------------------------------
 
     /**
-     * Skips sponsor segments and saves progress every few seconds. MainActivity runs it while
-     * it's started, whether the player is full size or minimized.
+     * Skips sponsor segments, saves progress every few seconds, and tries again once the device
+     * is back online after a dropped connection. MainActivity runs it while it's started,
+     * whether the player is full size or minimized.
      */
     suspend fun runWhileStarted(): Unit = coroutineScope {
         launch { skipLoop() }
+        launch { retryWhenOnline() }
         launch {
             while (true) {
                 delay(5_000)

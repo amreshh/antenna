@@ -555,16 +555,10 @@ data class GuessStats(
     val ready: Int,
     /** About how much waiting the ready ones saved. */
     val savedMs: Long,
-    /** Fetched guesses that are settled, and how many of them were opened. */
+    /** Fetched guesses that are settled. */
     val fetched: Int,
-    val used: Int,
-    /** The same by where the guesses came from, the most fetched first. */
+    /** The same by where the guesses came from, the most fetched first, with how many of them were opened. */
     val byReason: List<ReasonScore>,
-    /** How many it fetches now, each time the app opens. */
-    val fetching: Int,
-    /** Its latest settled first guesses when the app opens, fetched or not, and how many were opened: why it fetches none. */
-    val recent: Int,
-    val recentUsed: Int,
     val pausedUntil: Long,
     /** The same, for each moment it guesses at that it has guessed at. */
     val moments: List<MomentScore> = emptyList(),
@@ -597,7 +591,6 @@ fun guessStats(log: GuessLog, now: Long): GuessStats {
     val settled = log.guesses.filter { it.fetched && it.settled(now) }
     fun firstGuesses(moment: GuessMoment) = log.guesses
         .filter { it.moment == moment && it.rank == 1 && it.settled(now) }.sortedByDescending { it.at }.take(GuessLog.RECENT)
-    val recent = firstGuesses(GuessMoment.AppOpen)
     val moments = GuessMoment.entries
         // A list stopping is scored by list (lists); a picked channel is one of those now.
         .filter { m -> m != GuessMoment.ListSettled && m != GuessMoment.ChannelPicked && (m == GuessMoment.AppOpen || log.guesses.any { it.moment == m }) }
@@ -607,13 +600,9 @@ fun guessStats(log: GuessLog, now: Long): GuessStats {
         ready = opens.count { it.ready },
         savedMs = saved,
         fetched = settled.size,
-        used = settled.count { it.used },
         byReason = settled.groupBy { it.reason }
             .map { (reason, guesses) -> ReasonScore(reason, guesses.size, guesses.count { it.used }) }
             .sortedWith(compareByDescending<ReasonScore> { it.fetched }.thenBy { it.reason.ordinal }),
-        fetching = fetchCount(log, now),
-        recent = recent.size,
-        recentUsed = recent.count { it.used },
         pausedUntil = log.pausedUntil,
         moments = moments,
         bySource = tapPositions(opens).let { taps ->

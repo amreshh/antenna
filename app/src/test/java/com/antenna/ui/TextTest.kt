@@ -6,10 +6,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.exceptions.ExtractionException
 import org.schabi.newpipe.extractor.exceptions.PaidContentException
 import org.schabi.newpipe.extractor.exceptions.ParsingException
 import org.schabi.newpipe.extractor.exceptions.PrivateContentException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
 /** Counts ("1.2M views") and the error messages people see. */
@@ -77,6 +80,17 @@ class TextTest {
         assertFalse(PrivateContentException("This video is private").canRetry())
         assertTrue(UnknownHostException("www.youtube.com").canRetry())
         assertTrue(ContentNotAvailableException("Got error: \"Something went wrong\"").canRetry())
+    }
+
+    @Test
+    fun `a lost connection waits for the network to come back, and YouTube's answers don't`() {
+        assertTrue(UnknownHostException("www.youtube.com").isConnectionProblem()) // no network
+        assertTrue(SocketTimeoutException("timeout").isConnectionProblem())
+        assertTrue(SocketException("Connection reset").isConnectionProblem())
+        assertTrue(ExtractionException("Could not fetch", SocketException("Software caused connection abort")).isConnectionProblem())
+        assertFalse(ReCaptchaException("captcha", "https://www.youtube.com").isConnectionProblem())
+        assertFalse(ContentNotAvailableException("Got error: \"This video is unavailable\"").isConnectionProblem())
+        assertFalse(PrivateContentException("This video is private").isConnectionProblem())
     }
 
     @Test

@@ -270,6 +270,15 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource, Int) -> Unit, channel: Chann
     var overlay by rememberSaveable { mutableStateOf<Overlay?>(null) }
     /** Search (the magnifier in the top bar): shown in place of the current tab. */
     var searching by rememberSaveable { mutableStateOf(false) }
+    /** The channel's page search was opened from (its magnifier), to go back to when search closes. */
+    var searchedFrom by rememberSaveable(stateSaver = ChannelSaver) { mutableStateOf<Channel?>(null) }
+
+    /** Leaves search: back to the channel's page it was opened from, if it was, or else the tab. */
+    fun closeSearch() {
+        searching = false
+        searchedFrom?.let(onChannelChange)
+        searchedFrom = null
+    }
     // Keeps each tab's saved state (how far down its list is scrolled) while another tab or
     // screen replaces it, so Back from a channel returns to the same spot in the results.
     val tabsState = rememberSaveableStateHolder()
@@ -306,6 +315,7 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource, Int) -> Unit, channel: Chann
                     onChannelChange(null)
                     tab = t
                     searching = false
+                    searchedFrom = null
                 },
             )
         }
@@ -316,12 +326,18 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource, Int) -> Unit, channel: Chann
         ChannelScreen(
             viewModel<ChannelViewModel>(), c,
             onBack = { onChannelChange(null) },
+            onSearch = {
+                // Over the channel's page, like YouTube's: closing search comes back to it.
+                searchedFrom = c
+                onChannelChange(null)
+                searching = true
+            },
             onOpenVideo = openFrom(OpenSource.Channel),
             bottomBar = bottomBar,
         )
         return
     }
-    BackHandler(enabled = searching) { searching = false }
+    BackHandler(enabled = searching) { closeSearch() }
 
     if (confirmClearHistory) {
         AlertDialog(
@@ -345,7 +361,7 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource, Int) -> Unit, channel: Chann
             if (searching) {
                 TopAppBar(
                     navigationIcon = {
-                        IconButton(onClick = { searching = false }) {
+                        IconButton(onClick = { closeSearch() }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }
                     },
@@ -407,7 +423,7 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource, Int) -> Unit, channel: Chann
                         modifier = modifier,
                     )
                     Tab.WatchLater -> WatchLaterTab(openFrom(OpenSource.WatchLater), modifier)
-                    Tab.History -> HistoryTab(openFrom(OpenSource.History), modifier)
+                    Tab.History -> HistoryTab(openFrom(OpenSource.History), onChannelChange, modifier)
                     Tab.Analytics -> AnalyticsTab(onOpenChannel = onChannelChange, modifier = modifier)
                 }
             }

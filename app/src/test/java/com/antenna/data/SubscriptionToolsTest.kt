@@ -62,7 +62,7 @@ class SubscriptionToolsTest {
         quiet.url to ChannelCheck.Uploads(NOW - 400 * DAY_MS),
         never.url to ChannelCheck.Uploads(null),
         active.url to ChannelCheck.Uploads(NOW - 10 * DAY_MS),
-        unchecked.url to ChannelCheck.Unknown("timeout"),
+        unchecked.url to ChannelCheck.Unknown,
     )
 
     private fun pick(removeGone: Boolean, months: Int?) =

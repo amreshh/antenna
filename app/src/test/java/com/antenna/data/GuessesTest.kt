@@ -316,7 +316,6 @@ class GuessesTest {
         assertEquals(2, s.ready)
         assertEquals((1_200L - 100) + (1_200L - 200), s.savedMs) // against the others' median
         assertEquals(5, s.fetched)
-        assertEquals(3, s.used)
         assertEquals(listOf(ReasonScore(ForYou, 3, 1), ReasonScore(Unfinished, 2, 2)), s.byReason)
     }
 

@@ -52,14 +52,14 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.foundation.layout.Spacer
 import android.view.View
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconToggleButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -988,16 +988,12 @@ private fun VideoDetails(
     ) {
         // The avatar and name open the channel's page.
         ChannelLine(state.channel, state.uploader, state.subscribers, onOpenChannel, Modifier.weight(1f))
-        // Subscribe, then Watch later next to it, a pill of the same kind.
+        // Subscribe, then Watch later next to it: icons, in the theme's colour once they're on.
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.channel != null) {
-                if (isSubscribed) {
-                    OutlinedButton(onClick = onToggleSubscribe) { Text("Subscribed") }
-                } else {
-                    Button(onClick = onToggleSubscribe) { Text("Subscribe") }
-                }
+                ToggleIcon(isSubscribed, onToggleSubscribe, if (isSubscribed) SubscribedIcon else SubscribeIcon, "Subscribe")
             }
-            WatchLaterButton(savedForLater, onToggleWatchLater)
+            ToggleIcon(savedForLater, onToggleWatchLater, if (savedForLater) BookmarkIcon else BookmarkBorderIcon, "Watch later")
         }
     }
 
@@ -1042,24 +1038,49 @@ private fun VideoDetails(
 }
 
 /**
- * Watch later, next to Subscribe and in the same outlined pill as Subscribed: the bookmark
- * fills in once the video's saved. On a phone, where the channel's name needs the room, it's
- * just the bookmark.
+ * Subscribe or Watch later, next to the channel: just its icon, in a circle outlined like the
+ * page's other buttons, and filled in with the theme's colour while it's [on] (subscribed, or
+ * the video's saved). [label] is what it is, for TalkBack, which also says whether it's on.
  */
 @Composable
-private fun WatchLaterButton(saved: Boolean, onToggle: () -> Unit) {
-    val icon = if (saved) BookmarkIcon else BookmarkBorderIcon
-    val label = if (saved) "Saved" else "Watch later"
-    if (!isWideWindow()) {
-        OutlinedButton(onClick = onToggle, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(40.dp)) {
-            Icon(icon, contentDescription = if (saved) "Remove from Watch later" else "Save to Watch later", modifier = Modifier.size(ButtonDefaults.IconSize))
-        }
-        return
+private fun ToggleIcon(on: Boolean, onToggle: () -> Unit, icon: ImageVector, label: String) {
+    val colors = MaterialTheme.colorScheme
+    OutlinedIconToggleButton(
+        checked = on,
+        onCheckedChange = { onToggle() },
+        colors = IconButtonDefaults.outlinedIconToggleButtonColors(
+            checkedContainerColor = colors.primary,
+            checkedContentColor = colors.onPrimary,
+        ),
+        // The grey outline of the page's other outlined buttons (an icon button's is the text colour).
+        border = if (on) null else ButtonDefaults.outlinedButtonBorder(enabled = true),
+    ) {
+        Icon(icon, contentDescription = label)
     }
-    OutlinedButton(onClick = onToggle, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-        Text(label)
+}
+
+/** Material's "person add" and "how to reg" (a person with a tick): Subscribe, and subscribed (the core icon set has neither). */
+private val SubscribeIcon: ImageVector by lazy {
+    materialIcon(name = "Filled.PersonAdd") {
+        addPath(
+            addPathNodes(
+                "M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6z" +
+                    "m9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z",
+            ),
+            fill = SolidColor(Color.Black),
+        )
+    }
+}
+
+private val SubscribedIcon: ImageVector by lazy {
+    materialIcon(name = "Filled.HowToReg") {
+        addPath(
+            addPathNodes(
+                "M9 17l3-2.94c-.39-.04-.68-.06-1-.06-2.67 0-8 1.34-8 4v2h9l-3-3zm2-5c2.21 0 4-1.79 4-4s-1.79-4-4-4" +
+                    "-4 1.79-4 4 1.79 4 4 4zm4.47 8.5L12 17l1.4-1.41 2.07 2.08 5.13-5.17 1.4 1.41-6.53 6.59z",
+            ),
+            fill = SolidColor(Color.Black),
+        )
     }
 }
 

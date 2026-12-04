@@ -330,9 +330,9 @@ private fun sameForRecommendations(a: ListInputs?, b: ListInputs?): Boolean {
 }
 
 /**
- * These videos with their channel's avatar where the list they came from had none (the
- * channels' feeds don't): from your subscriptions, or another video of the channel in your
- * history or its up next lists.
+ * These videos with their channel's avatar where they have none (the channels' feeds don't
+ * give one, and the history didn't keep one before v0.6.0): from your subscriptions, or
+ * another video of the channel in your history or its up next lists.
  */
 private fun List<VideoItem>.withAvatars(history: Map<String, WatchEntry>, subscriptions: List<Channel>): List<VideoItem> {
     if (all { it.channelAvatarUrl != null || it.channelUrl == null }) return this
@@ -460,13 +460,14 @@ fun WatchLaterTab(onOpenVideo: OpenVideo, modifier: Modifier = Modifier) {
     }
 }
 
-/** History tab: everything you've opened, newest first. */
+/** History tab: everything you've opened, newest first, each with its channel's avatar, which opens the channel. */
 @Composable
-fun HistoryTab(onOpenVideo: OpenVideo, modifier: Modifier = Modifier) {
+fun HistoryTab(onOpenVideo: OpenVideo, onOpenChannel: (Channel) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val store = remember(context) { WatchHistoryStore.get(context) }
     val entries by store.entries.collectAsStateWithLifecycle()
     val loaded by store.loaded.collectAsStateWithLifecycle()
+    val subscribed by remember(context) { SubscriptionStore.get(context) }.channels.collectAsStateWithLifecycle()
     val sorted = remember(entries) { entries.values.sortedByDescending { it.lastWatchedAt } }
     if (!loaded) return // not "No history yet" while it's still loading
 
@@ -474,12 +475,14 @@ fun HistoryTab(onOpenVideo: OpenVideo, modifier: Modifier = Modifier) {
         EmptyMessage("No history yet", "Videos you watch will show up here.", modifier)
         return
     }
-    val videos = remember(sorted) { sorted.map { it.video } }
+    // Videos watched before the history kept avatars get theirs from elsewhere (withAvatars).
+    val videos = remember(sorted, subscribed) { sorted.map { it.video }.withAvatars(entries, subscribed) }
     VideoGrid(modifier, preloadFrom = OpenSource.History, videos = videos) { wide ->
         videoItems(
             videos,
             wide,
             onClick = { onOpenVideo(it, positionOf(videos, it)) },
+            onChannelClick = onOpenChannel,
             trailing = { video ->
                 // With what else was recorded about it (the watch log, the app's guesses).
                 IconButton(onClick = { forgetWatched(context, video.url) }) {

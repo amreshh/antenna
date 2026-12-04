@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,7 +37,8 @@ import com.antenna.data.OpenSource
 /**
  * A channel's page, opened from its avatar in the search results: who it is, a Subscribe
  * button, and its videos, newest first, loading more as you scroll. [bottomBar] is the tabs,
- * with the mini player's place above them, so they stay along the bottom like YouTube's.
+ * with the mini player's place above them, so they stay along the bottom like YouTube's. The
+ * magnifier in the top bar opens search ([onSearch]), as on the tabs.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,6 +46,7 @@ fun ChannelScreen(
     vm: ChannelViewModel,
     channel: Channel,
     onBack: () -> Unit,
+    onSearch: () -> Unit,
     onOpenVideo: OpenVideo,
     bottomBar: @Composable () -> Unit,
 ) {
@@ -62,6 +65,11 @@ fun ChannelScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onSearch) {
+                        Icon(Icons.Default.Search, contentDescription = "Search")
                     }
                 },
             )

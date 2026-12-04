@@ -59,7 +59,8 @@
   the list says so (rather than that there's nothing to skip), with Try again. Counting
   your skips in SponsorBlock's public stats is opt-in (Settings), because that report does name
   the video.
-- **The player:** title, channel with a Subscribe button, and the description (views, date,
+- **The player:** title, channel with Subscribe and Watch later icons next to it (filled in with
+  the theme's colour once you're subscribed, or the video's saved), and the description (views, date,
   tap for the full text). Timestamps in the description jump to that point, links to other
   videos open in Antenna, and other links in your browser. On phones the video goes
   fullscreen when you turn sideways. On tablets the video, with rounded corners, and its
@@ -94,7 +95,9 @@
 - **Keeps playing through YouTube's hiccups:** a video server that's briefly busy (HTTP 503) or
   a dropped connection is retried for about 20 seconds; a refused or expired link (YouTube's
   expire after some hours) gets fresh ones and carries on from the same spot. If it still
-  can't play, the error says why, with Try again.
+  can't play, the error says why, with Try again. When the connection's gone (the video stops,
+  or its page won't load), it also tries again by itself as soon as the phone is back online,
+  while the app is on screen.
 - **Light on data:** on mobile data the app plays at most 480p (Settings → Max video quality on
   mobile data). Of a quality's files (AV1, VP9, H.264) it plays the smallest that a hardware
   decoder on the phone says it can play at that size and frame rate (one that tops out at 1080p
@@ -128,7 +131,7 @@
   spread over the top four, it guesses four (and ranks a place you often tap higher). It keeps guessing without fetching, and starts again once
   they'd be right. Analytics shows how it's doing (Ready before you tapped), with how many of
   the videos you opened were ready by where you opened them, and Settings turns it off.
-- **Watch later:** save any video from its ⋮ menu, or with Watch later next to Subscribe on the one you're
+- **Watch later:** save any video from its ⋮ menu, or with the bookmark next to Subscribe on the one you're
   watching. The Watch later tab lists them, newest first; Remove watched clears the ones
   you've finished.
 - Share a YouTube link to Antenna, or open youtube.com / youtu.be video links with it, to play it.
@@ -139,7 +142,8 @@
 
 - **Search** (the magnifier at the top) with suggestions as you type and infinite scroll. Tap a
   result's channel avatar to open the channel: its subscriber count, a Subscribe button and
-  all its videos. The tabs stay along the bottom, under the mini player, like YouTube's.
+  all its videos. The tabs stay along the bottom, under the mini player, like YouTube's, and the
+  magnifier is at the top of a channel's page too (Back from search returns to the channel).
 - **Subscriptions with no account:** tap Subscribe on any video. The Subscriptions tab shows the
   newest uploads from all your channels (pull down to refresh). It opens straight away with the
   feed as it last loaded, while the fresh one loads. Videos show their length, like everywhere
@@ -190,7 +194,7 @@
   built from YouTube's suggestions for what you've watched ([below](#how-for-you-works)), with
   each video's channel picture (tap it for the channel). The logo at the top goes back to it.
 - **History, like YouTube:** a red progress bar under every thumbnail you've started, "WATCHED"
-  near the end, and a History tab. Watched videos can be hidden from the Subscriptions feed.
+  near the end, and a History tab, with each video's channel picture (tap it for the channel). Watched videos can be hidden from the Subscriptions feed.
 - **Tablets and foldables:** the lists become a grid of large thumbnails, with more columns
   the wider the window, and the tabs along the bottom sit together in the middle. Tapping the
   tab you're on again takes its list back to the top, on any screen.
@@ -387,6 +391,7 @@ everything, and merging it releases exactly what it built and tested
 app/src/main/java/com/antenna/
 ├── App.kt                        sets up the shared OkHttp client + NewPipe.init
 ├── net/OkHttpDownloader.kt       HTTP layer used by NewPipeExtractor
+├── net/Connectivity.kt           when the phone comes back online (the player tries again then)
 ├── data/YouTubeRepository.kt     search, pagination, stream info
 ├── data/AiLabel.kt               YouTube's "Made with AI" label, from the video's page data
 ├── data/Prefs.kt                 settings (skip categories, max quality)
