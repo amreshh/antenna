@@ -129,7 +129,7 @@ object YouTubeRepository {
             }
             if (found != null) return@withContext found
         }
-        Log.i("Avatars", "${channel.name}: not found by search, using the channel's page")
+        Log.d("Avatars", "${channel.name}: not found by search, using the channel's page")
         ChannelInfo.getInfo(youtube, channel.url).avatars.pick(CHANNEL_AVATAR_HEIGHT)
     }
 
@@ -189,6 +189,16 @@ object YouTubeRepository {
     /** A video's details fetched in the last [INFO_KEEP_MS], if they're kept. */
     private fun kept(id: String): VideoDetails? = synchronized(recentInfo) {
         recentInfo[id]?.takeIf { System.currentTimeMillis() - it.first < INFO_KEEP_MS }?.second
+    }
+
+    /**
+     * Whether the video [id]'s details are at hand: kept (fetched lately, and not pushed out by
+     * newer ones), or on their way. Opening it then needn't wait for YouTube (much). Asking
+     * doesn't count as using them, so it doesn't keep them longer.
+     */
+    fun hasDetails(id: String): Boolean = synchronized(recentInfo) {
+        val now = System.currentTimeMillis()
+        id in fetching || recentInfo.entries.any { (key, value) -> key == id && now - value.first < INFO_KEEP_MS }
     }
 
     /**

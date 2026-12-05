@@ -114,8 +114,21 @@ data class GuessLog(
          */
         const val WINDOW_MS = 30 * 60 * 1000L
 
-        const val KEEP_MS = 30 * 24 * 60 * 60 * 1000L
+        const val KEEP_DAYS = 30
+        const val KEEP_MS = KEEP_DAYS * 24 * 60 * 60 * 1000L
+
+        /**
+         * The newest guesses kept, of any kind: the scoring goes by the latest ones. A list
+         * stopping adds 4 to 7, so they reach back about 10 days.
+         */
         const val MAX_RECORDS = 500
+
+        /**
+         * The fetched guesses kept besides, older than those, and the videos opened: the
+         * Ready card counts them over all [KEEP_DAYS] days, also when the app is used a lot.
+         */
+        const val MAX_FETCHED = 2_000
+        const val MAX_OPENS = 2_000
 
         /** Guesses made when the app opens, the likeliest first. At most these many are fetched. */
         const val GUESSES = 3
@@ -165,12 +178,13 @@ fun GuessLog.unsettledIds(now: Long): Set<String> = guesses.filter { !it.settled
 
 /**
  * Not to be guessed when a list stops: the videos fetched in the last [GuessLog.WINDOW_MS]
- * and not opened yet (they're ready), those a list stopping already guessed (its score counts
- * each video once), and those opened meanwhile (the one playing, say). One the other moments
- * only noted can still be fetched.
+ * and not opened yet, while they're still ready ([kept]: the app keeps only the last few
+ * videos' details), those a list stopping already guessed (its score counts each video once),
+ * and those opened meanwhile (the one playing, say). One the other moments only noted can
+ * still be fetched.
  */
-fun GuessLog.readyOrOnScreenIds(now: Long): Set<String> =
-    guesses.filter { !it.settled(now) && (it.fetched || it.moment == GuessMoment.ListSettled) }.mapTo(HashSet()) { it.videoId } +
+fun GuessLog.readyOrOnScreenIds(now: Long, kept: (videoId: String) -> Boolean = { true }): Set<String> =
+    guesses.filter { !it.settled(now) && ((it.fetched && kept(it.videoId)) || it.moment == GuessMoment.ListSettled) }.mapTo(HashSet()) { it.videoId } +
         opens.filter { now - it.at in 0..GuessLog.WINDOW_MS }.map { it.videoId }
 
 // --- What to guess ---------------------------------------------------------------------
@@ -522,13 +536,14 @@ fun GuessLog.notFetched(guess: Guess): GuessLog =
 
 /**
  * [videoId] was opened (from [source], at [position] in its list): its guesses of the last
- * [GuessLog.WINDOW_MS] were right, and it was ready if one of them was fetched.
+ * [GuessLog.WINDOW_MS] were right, and it was ready if one of them was fetched and its details
+ * were still [kept] (the app keeps only the last few videos').
  */
-fun GuessLog.opened(videoId: String, now: Long, source: OpenSource? = null, position: Int = -1): GuessLog {
+fun GuessLog.opened(videoId: String, now: Long, source: OpenSource? = null, position: Int = -1, kept: Boolean = true): GuessLog {
     var ready = false
     val marked = guesses.map { g ->
         if (g.videoId != videoId || g.used || now - g.at !in 0..GuessLog.WINDOW_MS) return@map g
-        if (g.fetched) ready = true
+        if (g.fetched && kept) ready = true
         g.copy(used = true)
     }
     return copy(guesses = marked, opens = opens + Opened(videoId, now, ready, source = source, position = position)).trimmed(now)
@@ -541,14 +556,23 @@ fun GuessLog.started(videoId: String, detailsMs: Long, now: Long): GuessLog {
     return copy(opens = opens.toMutableList().apply { set(i, get(i).copy(detailsMs = detailsMs)) })
 }
 
-private fun GuessLog.trimmed(now: Long) = copy(
-    guesses = guesses.filter { now - it.at <= GuessLog.KEEP_MS }.takeLast(GuessLog.MAX_RECORDS),
-    opens = opens.filter { now - it.at <= GuessLog.KEEP_MS }.takeLast(GuessLog.MAX_RECORDS),
-)
+private fun GuessLog.trimmed(now: Long): GuessLog {
+    val recent = guesses.filter { now - it.at <= GuessLog.KEEP_MS }
+    // The newest ones for the scoring; of those before them only the fetched ones, for the numbers.
+    val olderFetched = recent.dropLast(GuessLog.MAX_RECORDS).filter { it.fetched }.takeLast(GuessLog.MAX_FETCHED)
+    return copy(
+        guesses = olderFetched + recent.takeLast(GuessLog.MAX_RECORDS),
+        opens = opens.filter { now - it.at <= GuessLog.KEEP_MS }.takeLast(GuessLog.MAX_OPENS),
+    )
+}
 
 // --- The numbers -------------------------------------------------------------------------
 
-/** For the Analytics tab: how the guessing went, over the last 30 days. */
+/**
+ * For the Analytics tab: how the guessing went, over the last 30 days (all the log keeps), or
+ * the part of them [guessStats] was asked for. What it does now ([moments], [lists]) is over
+ * its latest guesses, whenever they were.
+ */
 data class GuessStats(
     /** Videos opened, and how many of them were ready. */
     val opened: Int,
@@ -582,13 +606,23 @@ data class MomentScore(val moment: GuessMoment, val fetching: Int, val recent: I
  */
 data class SourceReady(val source: OpenSource, val opened: Int, val ready: Int, val usualDepth: Int? = null)
 
-fun guessStats(log: GuessLog, now: Long): GuessStats {
-    val opens = log.opens.filter { now - it.at <= GuessLog.KEEP_MS }
-    // A ready video saved the usual wait: the median of the others' (the ones measured).
-    val waits = opens.filter { !it.ready && it.detailsMs >= 0 }.map { it.detailsMs }.sorted()
+/**
+ * How the guessing went: the videos opened and the guesses made from [from] to [until] (null:
+ * as far as the log goes, and now), each by its own time (a guess made just before [from] and
+ * opened after it counts as an open, not as a guess). How far down each list you usually tap,
+ * and the usual wait a ready video saves, are over all of the log, as the guessing goes by
+ * them (Prefetcher).
+ */
+fun guessStats(log: GuessLog, now: Long, from: Long? = null, until: Long? = null): GuessStats {
+    fun inTime(at: Long) = (from == null || at >= from) && (until == null || at < until)
+    val kept = log.opens.filter { now - it.at <= GuessLog.KEEP_MS }
+    val opens = kept.filter { inTime(it.at) }
+    // A ready video saved the usual wait: the median of the others' (the ones measured), over
+    // all of the log, not only this time (a few, or none, would make it up).
+    val waits = kept.filter { !it.ready && it.detailsMs >= 0 }.map { it.detailsMs }.sorted()
     val usual = if (waits.isEmpty()) GuessLog.TYPICAL_DETAILS_MS else waits[waits.size / 2]
     val saved = opens.filter { it.ready && it.detailsMs >= 0 }.sumOf { (usual - it.detailsMs).coerceAtLeast(0) }
-    val settled = log.guesses.filter { it.fetched && it.settled(now) }
+    val settled = log.guesses.filter { it.fetched && it.settled(now) && inTime(it.at) }
     fun firstGuesses(moment: GuessMoment) = log.guesses
         .filter { it.moment == moment && it.rank == 1 && it.settled(now) }.sortedByDescending { it.at }.take(GuessLog.RECENT)
     val moments = GuessMoment.entries
@@ -605,7 +639,7 @@ fun guessStats(log: GuessLog, now: Long): GuessStats {
             .sortedWith(compareByDescending<ReasonScore> { it.fetched }.thenBy { it.reason.ordinal }),
         pausedUntil = log.pausedUntil,
         moments = moments,
-        bySource = tapPositions(opens).let { taps ->
+        bySource = tapPositions(log.opens).let { taps ->
             opens.filter { it.source != null }.groupBy { it.source!! }
                 .map { (source, o) -> SourceReady(source, o.size, o.count { it.ready }, taps.usual(source)) }
         }

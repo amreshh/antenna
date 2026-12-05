@@ -275,6 +275,22 @@ class GuessesTest {
     }
 
     @Test
+    fun `a fetched guess whose details were pushed out before it was opened was right, but not ready`() {
+        val log = GuessLog().guessed(listOf(guess(1, at = NOW)), NOW).opened(id(1), NOW + 10 * minute, kept = false)
+        assertTrue(log.guesses.single().used)
+        assertFalse(log.opens.single().ready)
+    }
+
+    @Test
+    fun `older guesses are kept when they were fetched, so the numbers cover all 30 days`() {
+        val old = (0 until 1000).map { i -> guess(i, at = NOW - 20 * DAY_MS + i * minute, fetched = i % 10 == 0) }
+        val log = GuessLog().guessed(old, NOW)
+        assertEquals(GuessLog.MAX_RECORDS + 50, log.guesses.size) // the newest 500, and the 50 fetched among the 500 before them
+        assertEquals(100, log.guesses.count { it.fetched })
+        assertEquals(old.map { it.at }.filterIndexed { i, _ -> i >= 500 || i % 10 == 0 }, log.guesses.map { it.at }) // in order still
+    }
+
+    @Test
     fun `opened later than that, it was a miss`() {
         val log = GuessLog().guessed(listOf(guess(1, at = NOW)), NOW).opened(id(1), NOW + 31 * minute)
         assertFalse(log.guesses.single().used)
@@ -317,6 +333,36 @@ class GuessesTest {
         assertEquals((1_200L - 100) + (1_200L - 200), s.savedMs) // against the others' median
         assertEquals(5, s.fetched)
         assertEquals(listOf(ReasonScore(ForYou, 3, 1), ReasonScore(Unfinished, 2, 2)), s.byReason)
+    }
+
+    @Test
+    fun `the numbers for part of the log, each by its own time, with how far down you usually tap from all of it`() {
+        val today = NOW - hour
+        val old = NOW - 20 * DAY_MS
+        val opens = List(15) { Opened(id(100 + it), old, ready = false, source = OpenSource.ForYou, position = 3) } +
+            List(5) { Opened(id(200 + it), today, ready = it < 2, source = OpenSource.ForYou, position = 0) }
+        val guesses = listOf(guess(1, at = old), guess(2, at = today, used = true))
+        val s = guessStats(GuessLog(guesses, opens), NOW, from = NOW - DAY_MS, until = NOW)
+        assertEquals(5, s.opened)
+        assertEquals(2, s.ready)
+        assertEquals(1, s.fetched)
+        // Today's taps are all at the top, but the guessing goes by all of them: the top 4.
+        assertEquals(listOf(SourceReady(OpenSource.ForYou, 5, 2, usualDepth = 4)), s.bySource)
+        val before = guessStats(GuessLog(guesses, opens), NOW, until = NOW - DAY_MS)
+        assertEquals(15, before.opened)
+        assertEquals(1, before.fetched)
+    }
+
+    @Test
+    fun `the wait a ready video saved is the usual one over all of the log, not only in the time shown`() {
+        val opens = listOf(
+            Opened(id(1), NOW - 10 * DAY_MS, ready = false, detailsMs = 2_500),
+            Opened(id(2), NOW - 10 * DAY_MS, ready = false, detailsMs = 2_500),
+            Opened(id(3), NOW - hour, ready = true, detailsMs = 200),
+            Opened(id(4), NOW - hour, ready = false, detailsMs = 250), // a quick one today
+        )
+        val s = guessStats(GuessLog(opens = opens), NOW, from = NOW - DAY_MS)
+        assertEquals(2_500L - 200, s.savedMs) // the median of 2.5 s, 2.5 s and 0.25 s
     }
 
     // --- A list stopping ----------------------------------------------------------------------
@@ -388,6 +434,8 @@ class GuessesTest {
             opens = listOf(Opened(id(5), NOW - 2 * minute, ready = false), Opened(id(6), NOW - hour, ready = false)), // 5 is playing
         )
         assertEquals(setOf(id(1), id(3), id(5)), log.readyOrOnScreenIds(NOW))
+        // Fetched, but pushed out of the details kept since: it can be fetched again.
+        assertEquals(setOf(id(3), id(5)), log.readyOrOnScreenIds(NOW, kept = { it != id(1) }))
     }
 
     @Test

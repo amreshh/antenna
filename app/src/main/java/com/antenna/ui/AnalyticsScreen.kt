@@ -52,6 +52,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,8 +91,12 @@ import com.antenna.data.channelUrlOfKey
 import com.antenna.data.formatWatchTime
 import com.antenna.data.guessStats
 import com.antenna.data.hourIndex
+import com.antenna.data.hourStartMs
 import com.antenna.sponsorblock.SponsorCategory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -99,17 +104,17 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * The Analytics tab: what your watch history says about your watching, worked out on the
  * phone (data/WatchStats.kt). A range at the top (7 days, 30 days, all time) that every card
  * follows, four tiles with the headline numbers, then the cards in sections: your viewing,
- * what you watch, how you find videos, and the app's own.
+ * what you watch, how you find videos, and the app's own. Zooming the watch time chart in, or
+ * scrolling it, narrows every other card to the stretch it shows.
  *
  * Tapping a bar or a row (they have a ›) narrows the whole tab to its videos: a day, an hour,
  * a channel, how far you got, a category, or a kind of segment SponsorBlock skipped. Picks in
@@ -126,17 +131,24 @@ fun AnalyticsTab(onOpenChannel: (Channel) -> Unit, modifier: Modifier = Modifier
     // How the app's guesses at what you'd open went (Prefetcher), and whether it's on (read
     // each time the tab is shown, so the Settings switch applies straight away).
     val guessLog by remember(context) { Prefetcher.get(context).log }.collectAsStateWithLifecycle()
-    val ready = remember(guessLog) { guessStats(guessLog, System.currentTimeMillis()) }
     val prefetchOn = remember(context) { Prefs(context).prefetch }
     // What was actually played, and where each video was opened from (the watch log), and
     // your subscriptions (subscribed or not; the ones you've stopped watching).
     val spans by remember(context) { WatchLogStore.get(context).spans }.collectAsStateWithLifecycle()
     val subscriptions = remember(context) { SubscriptionStore.get(context) }
     val channels by subscriptions.channels.collectAsStateWithLifecycle()
+    /** A channel whose Unsubscribe was tapped: asked about before it goes. */
+    var unsubscribing by remember { mutableStateOf<Channel?>(null) }
+    unsubscribing?.let { c -> ConfirmUnsubscribe(c.name, onConfirm = { subscriptions.unsubscribe(c.url) }, onDismiss = { unsubscribing = null }) }
     // What you hid from For you (Not interested, Don't recommend channel), to show again.
     val feedbackStore = remember(context) { ForYouFeedbackStore.get(context) }
     val hidden by feedbackStore.feedback.collectAsStateWithLifecycle()
     var range by rememberSaveable { mutableStateOf(StatsRange.All) }
+    /**
+     * The hours the watch time chart is zoomed to, as whole bars (hour indexes, the second not
+     * included), or null when it shows all of the range: what every other card follows.
+     */
+    var zoom by rememberSaveable { mutableStateOf<Pair<Long, Long>?>(null) }
     /** What the tab is narrowed to, in the order picked (Back takes off the last). */
     var filters by rememberSaveable(stateSaver = FiltersSaver) { mutableStateOf(emptyList<StatsFilter>()) }
     BackHandler(enabled = filters.isNotEmpty()) { filters = filters.dropLast(1) }
@@ -152,20 +164,16 @@ fun AnalyticsTab(onOpenChannel: (Channel) -> Unit, modifier: Modifier = Modifier
     val pickTime = remember {
         { picks: List<StatsFilter> -> filters = filters.filter { it.kind != Kind.Day && it.kind != Kind.Hour } + picks }
     }
-    // Another range: a day picked in the chart may not be in it.
-    val pickRange = remember {
-        { r: StatsRange ->
-            range = r
-            filters = filters.filter { it.kind != Kind.Day && it.kind != Kind.Hour }
-        }
-    }
 
     // Worked out off the main thread: it goes through up to 1000 videos (once more for each
     // pick), and the history changes every few seconds while a video plays.
-    val numbers by produceState<Analytics?>(null, entries, filters, loaded, spans, channels, range) {
+    val numbers by produceState<Analytics?>(null, entries, filters, loaded, spans, channels, range, zoom) {
         if (!loaded) return@produceState // not "Nothing to show yet" while the history loads
         value = withContext(Dispatchers.Default) {
-            analytics(entries.values, filters, System.currentTimeMillis(), subscriptions = channels, spans = spans, range = range)
+            analytics(
+                entries.values, filters, System.currentTimeMillis(), subscriptions = channels, spans = spans, range = range,
+                hours = zoom?.let { (a, b) -> a until b },
+            )
         }
     }
     val n = numbers ?: return // a moment, the first time
@@ -174,6 +182,59 @@ fun AnalyticsTab(onOpenChannel: (Channel) -> Unit, modifier: Modifier = Modifier
         EmptyMessage("Nothing to show yet", "Watch a few videos and what you watch, and when, shows up here.", modifier)
         return
     }
+
+    // The days the chart can show: from the first watched in the range (whatever's picked, so a
+    // pick doesn't move it) to the end of today, both as of when the numbers were worked out.
+    val zone = ZoneId.systemDefault()
+    val today = Instant.ofEpochMilli(n.now).atZone(zone).toLocalDate().toEpochDay()
+    val first = (n.firstWatched?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toEpochDay() } ?: today) * 24.0
+    val last = (today + 1) * 24.0
+    // What the chart shows: kept here rather than in the chart, so it stays as it is while the
+    // chart is scrolled out of view, and comes back exactly as it was with the tab.
+    val window = rememberSaveable(saver = TimeWindow.Saver) { TimeWindow(first, last) }
+    LaunchedEffect(first, last) { window.setBounds(first, last) }
+    // Every other card follows what the chart shows, once a pinch or a drag has stopped for a
+    // moment, not with every move of a finger (a fling that ends with the chart out of view too).
+    LaunchedEffect(window) {
+        snapshotFlow { window.zoomedTo() }
+            .distinctUntilChanged()
+            .collectLatest { z ->
+                delay(300)
+                // Not if the chart has been set to show something else since (another range).
+                if (window.zoomedTo() == z) zoom = z
+            }
+    }
+    // Another range: all of it in the chart, and a day picked in the chart may not be in it.
+    // (Tapping the one that's on changes nothing.)
+    val pickRange = remember(window) {
+        { r: StatsRange ->
+            if (r != range) {
+                range = r
+                zoom = null
+                window.showAll()
+                filters = filters.filter { it.kind != Kind.Day && it.kind != Kind.Hour }
+            }
+        }
+    }
+
+    // The time the cards that aren't from the history cover (what you hid, the guessing): the
+    // range, or the stretch zoomed to, as the numbers were worked out for.
+    val from = listOfNotNull(n.since, n.hours?.let { hourStartMs(it.first) }).maxOrNull()
+    val until = n.hours?.let { hourStartMs(it.last + 1) }
+    val zoomLabel = n.hours?.let { rangeLabel(it.first, it.last + 1, toNow = it.last + 1 >= last.toLong(), today) }
+    val ready = remember(guessLog, from, until) { guessStats(guessLog, System.currentTimeMillis(), from, until) }
+    // The guessing is kept for 30 days: Ready says which part of the stretch that covers.
+    val keptFrom = hourIndexAt(System.currentTimeMillis() - GuessLog.KEEP_MS) + 1
+    val readyPeriod = when (val h = n.hours) {
+        null -> "Last ${minOf(n.range.days ?: GuessLog.KEEP_DAYS, GuessLog.KEEP_DAYS)} days"
+        else -> when {
+            h.first >= keptFrom || h.last < keptFrom -> zoomLabel!! // all of it kept, or none
+            h.last + 1 >= last.toLong() -> "Last ${GuessLog.KEEP_DAYS} days" // the part kept is all the log, up to now
+            else -> rangeLabel(keptFrom, h.last + 1, toNow = false, today)
+        }
+    }
+    // Whether it has guessed or opened anything at all yet: else the card says what it's for.
+    val anyGuessing = guessLog.opens.isNotEmpty() || guessLog.guesses.any { it.fetched }
 
     val wide = isWideWindow()
     val grid = rememberLazyStaggeredGridState()
@@ -198,7 +259,7 @@ fun AnalyticsTab(onOpenChannel: (Channel) -> Unit, modifier: Modifier = Modifier
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalItemSpacing = 16.dp,
     ) {
-        item(key = "range", span = StaggeredGridItemSpan.FullLine) { RangeBar(range, pickRange, scopeOf(n), wide) }
+        item(key = "range", span = StaggeredGridItemSpan.FullLine) { RangeBar(range, pickRange, scopeOf(n, zoomLabel), wide) }
         if (n.filters.isNotEmpty()) {
             item(key = "filters", span = StaggeredGridItemSpan.FullLine) {
                 FilterBar(n.filters, onOpenChannel, onRemove = unpick)
@@ -208,7 +269,7 @@ fun AnalyticsTab(onOpenChannel: (Channel) -> Unit, modifier: Modifier = Modifier
             n.all.videos == 0 -> item(key = "none", span = StaggeredGridItemSpan.FullLine) {
                 Note("Nothing watched in the last ${n.range.days} days. A longer range shows more.")
             }
-            n.shown.videos == 0 -> item(key = "none", span = StaggeredGridItemSpan.FullLine) {
+            n.forCard(Kind.Day).videos == 0 -> item(key = "none", span = StaggeredGridItemSpan.FullLine) {
                 Note("None of your videos match all of these. Take one off to see more.")
             }
             else -> {
@@ -217,41 +278,82 @@ fun AnalyticsTab(onOpenChannel: (Channel) -> Unit, modifier: Modifier = Modifier
                 section("Your viewing")
                 // The whole width: the wider, the more there's room for when zoomed out.
                 item(key = "watchTime", span = StaggeredGridItemSpan.FullLine) {
-                    WatchTimeCard(n.forCard(Kind.Day), n.range, n.picked(Kind.Day), n.picked(Kind.Hour), wide, pickTime)
+                    WatchTimeCard(n.forCard(Kind.Day), window, zoomed = n.hours != null, today, n.now, n.picked(Kind.Day), n.picked(Kind.Hour), wide, pickTime)
+                }
+                // No video last watched in the stretch zoomed to, or on the day picked (of what's
+                // picked): the cards from the history have nothing to show. The chart stays, to
+                // zoom out or move on, and so do the cards that go by when things happened.
+                val none = n.shown.videos == 0
+                if (none) {
+                    item(key = "noneHere", span = StaggeredGridItemSpan.FullLine) {
+                        Note(
+                            when {
+                                n.hours == null -> "None of your videos match all of these. Take one off to see more."
+                                n.filters.isEmpty() -> "No video was last watched in this stretch. Zoom out, or move the chart, to see more."
+                                else -> "None of your videos in this stretch match all of these."
+                            },
+                        )
+                    }
                 }
                 item(key = "sittings") { SittingsCard(n.sittings, narrowed = n.filters.isNotEmpty()) }
-                item(key = "completion") { CompletionCard(n.forCard(Kind.Completion), n.picked(Kind.Completion), pick) }
-                item(key = "length") { LengthCard(n.forCard(Kind.Length), n.picked(Kind.Length), pick) }
-                item(key = "age") { AgeCard(n.forCard(Kind.Age), n.picked(Kind.Age), pick) }
-
-                section("What you watch")
-                item(key = "channels") { TopChannelsCard(n.forCard(Kind.Channel), n.picked(Kind.Channel), pick) }
-                item(key = "categories") { CategoriesCard(n.forCard(Kind.Category), n.picked(Kind.Category), pick) }
-                // Not from the history: picks can't narrow it.
-                if (n.filters.isEmpty()) {
-                    item(key = "notInterested") { NotInterestedCard(hidden, onShowChannel = feedbackStore::showAgain, onShowVideo = feedbackStore::forget) }
+                if (!none) {
+                    item(key = "completion") { CompletionCard(n.forCard(Kind.Completion), n.picked(Kind.Completion), pick) }
+                    item(key = "length") { LengthCard(n.forCard(Kind.Length), n.picked(Kind.Length), pick) }
+                    item(key = "age") { AgeCard(n.forCard(Kind.Age), n.picked(Kind.Age), pick) }
                 }
 
-                section("How you find videos")
-                item(key = "source") { SourceCard(n.forCard(Kind.Source), n.logSince, n.picked(Kind.Source), pick) }
-                item(key = "subscriptions") {
-                    SubscriptionsCard(
-                        n.forCard(Kind.Subscribed),
-                        n.picked(Kind.Subscribed),
-                        pick,
-                        // Which you've stopped watching: about all of them, so not with picks.
-                        unwatched = n.unwatchedSubscriptions.takeIf { n.filters.isEmpty() },
-                        onSubscribe = { c -> c.url?.let { subscriptions.subscribe(Channel(it, c.name)) } },
-                        onUnsubscribe = { c -> subscriptions.unsubscribe(c.url) },
-                    )
+                // The app's own numbers (what you hid, the guessing), not the history's: picks can't narrow them.
+                val appOwn = n.filters.isEmpty()
+                if (!none || appOwn) section("What you watch")
+                if (!none) {
+                    item(key = "channels") { TopChannelsCard(n.forCard(Kind.Channel), n.picked(Kind.Channel), pick) }
+                    item(key = "categories") {
+                        CategoriesCard(n.forCard(Kind.Category), anySaved = n.all.withCategory > 0, n.picked(Kind.Category), pick)
+                    }
+                }
+                if (appOwn) {
+                    item(key = "notInterested") {
+                        NotInterestedCard(
+                            hidden, from, until,
+                            noneHere = if (n.hours != null) "Nothing hidden in this stretch. Zoom out, or move the chart, to see more."
+                            else "Nothing hidden in the last ${n.range.days} days. All time shows everything you've hidden.",
+                            onShowChannel = feedbackStore::showAgain,
+                            onShowVideo = feedbackStore::forget,
+                        )
+                    }
                 }
 
-                section("App")
-                item(key = "skipped") {
-                    SkippedCard(n.forCard(Kind.Skipped), n.picked(Kind.Skipped), narrowed = n.filters.any { it.kind != Kind.Skipped }, pick)
+                if (!none) {
+                    section("How you find videos")
+                    item(key = "source") { SourceCard(n.forCard(Kind.Source), n.logSince, n.picked(Kind.Source), pick) }
+                    item(key = "subscriptions") {
+                        SubscriptionsCard(
+                            n.forCard(Kind.Subscribed),
+                            n.picked(Kind.Subscribed),
+                            pick,
+                            // Which you've stopped watching: about all of them and the last 3 months, so not with picks or zoomed in.
+                            unwatched = n.unwatchedSubscriptions.takeIf { n.filters.isEmpty() && n.hours == null },
+                            onSubscribe = { c -> c.url?.let { subscriptions.subscribe(Channel(it, c.name)) } },
+                            onUnsubscribe = { c -> unsubscribing = c },
+                        )
+                    }
                 }
-                // The app's own numbers, not the history's: picks can't narrow them.
-                if (n.filters.isEmpty()) item(key = "ready") { ReadyCard(ready, prefetchOn) }
+
+                if (!none || appOwn) section("App")
+                if (!none) {
+                    item(key = "skipped") {
+                        SkippedCard(n.forCard(Kind.Skipped), n.picked(Kind.Skipped), narrowed = n.hours != null || n.filters.any { it.kind != Kind.Skipped }, pick)
+                    }
+                }
+                if (appOwn) {
+                    item(key = "ready") {
+                        ReadyCard(
+                            ready, prefetchOn, anyGuessing, readyPeriod,
+                            narrowed = n.hours != null || n.range == StatsRange.Week,
+                            kept = n.hours == null || n.hours.last >= keptFrom,
+                        )
+                    }
+                }
             }
         }
     }
@@ -278,10 +380,14 @@ private fun LazyStaggeredGridScope.section(title: String) =
 
 private val shortDate = DateTimeFormatter.ofPattern("MMM d")
 
-/** What the numbers cover: "52 videos since Nov 22 · this phone only · …", under the range. */
-private fun scopeOf(n: Analytics): String {
+/**
+ * What the numbers cover: "52 videos since Nov 22 · this phone only · …", under the range;
+ * zoomed in the chart, the stretch it shows ([zoom]).
+ */
+private fun scopeOf(n: Analytics, zoom: String?): String {
+    val videos = if (n.filters.isEmpty() && n.hours == null) videoCount(n.all.videos) else "${n.shown.videos} of ${videoCount(n.all.videos)}"
+    if (zoom != null) return "$videos · $zoom, as zoomed in the chart · this phone only · every card below uses it"
     val since = n.firstWatched?.let { " since ${Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(shortDate)}" }.orEmpty()
-    val videos = if (n.filters.isEmpty()) videoCount(n.all.videos) else "${n.shown.videos} of ${videoCount(n.all.videos)}"
     return "$videos$since · this phone only · every card below uses this range"
 }
 
@@ -384,7 +490,8 @@ private fun Tiles(n: Analytics, wide: Boolean) {
         TileData(
             "Watch time",
             formatWatchTime(s.watchedMs),
-            trendOf(n) ?: sittings?.sittings?.takeIf { it > 0 }?.let { "across $it sitting${if (it == 1) "" else "s"}" }
+            // (Not "0 min across 1 sitting": a play counts by when it was, a video by when it was last watched.)
+            trendOf(n) ?: sittings?.sittings?.takeIf { it > 0 && s.videos > 0 }?.let { "across $it sitting${if (it == 1) "" else "s"}" }
                 ?: "in ${videoCount(s.videos)}",
         ),
         TileData("Videos", s.videos.toString(), "${s.completion[0]} watched to the end"),
@@ -485,40 +592,30 @@ private fun ChartCard(title: String, caption: String?, content: @Composable () -
  * a day picks it; tapping an hour picks that day and that hour of the day (two picks, so
  * taking off the day leaves that hour of every day); tapping a week zooms in to it. Beside
  * the chart (under it on phones): the busiest day, the daily average, and when you usually
- * watch.
+ * watch: in the bars in view when the numbers are [zoomed] in, like the rest of the tab, else
+ * in all of the range (a day picked in the chart, say). [window] is the tab's: the zoom
+ * follows it ([TimeWindow.zoomedTo]). [today] and [now] are when the numbers were worked out.
  */
 @Composable
 private fun WatchTimeCard(
     stats: WatchStats,
-    range: StatsRange,
+    window: TimeWindow,
+    zoomed: Boolean,
+    today: Long,
+    now: Long,
     day: StatsFilter?,
     hour: StatsFilter?,
     wide: Boolean,
     onPick: (List<StatsFilter>) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val today = remember { LocalDate.now().toEpochDay() }
     val series = remember(stats.hourly) { TimeSeries(stats.hourly) }
-    val last = (today + 1) * 24.0
-    // No empty stretch before the history starts: from the range's first day, or the first day watched in it.
-    val firstDay = listOfNotNull(range.days?.let { today - it + 1 }, series.firstDay).maxOrNull() ?: today
-    val first = firstDay * 24.0
-    val span = (last - first).coerceIn(MIN_SPAN_HOURS, MAX_SPAN_HOURS)
-    val window = rememberSaveable(saver = TimeWindow.Saver) { TimeWindow(last - span, span) }
-    // A new range, or a history that now starts on another day: all of it. (Not on rotation:
-    // then the window comes back as it was.)
-    var shownFor by rememberSaveable { mutableStateOf<String?>(null) }
-    val showing = "$range:$firstDay"
-    LaunchedEffect(first, last, showing) {
-        window.setBounds(first, last)
-        if (shownFor != showing) {
-            window.show(last - span, span)
-            shownFor = showing
-        }
-    }
-    // What's in view, worked out again only when that changes, not with every move of a finger.
-    val view by remember(series, window) { derivedStateOf { viewOf(series, window, today) } }
-    val atStart by remember(window, span) { derivedStateOf { window.showsLast(span) } }
+    // What's in view, as whole bars: worked out again when a bar comes into view or goes out
+    // of it, not with every move of a finger.
+    val bars by remember(window) { derivedStateOf { window.bars() } }
+    val last = window.last.roundToLong()
+    val view = remember(series, bars, last) { viewOf(series, bars, last) }
+    val showsAll by remember(window) { derivedStateOf { window.showsAll } }
 
     val pickedDay = day?.key?.toLongOrNull()
     val pickedHour = hour?.key?.toIntOrNull()?.takeIf { it in 0..23 }
@@ -527,14 +624,17 @@ private fun WatchTimeCard(
     fun date(d: Long) = LocalDate.ofEpochDay(d)
     fun dayPick(d: Long) = StatsFilter(Kind.Day, d.toString(), date(d).format(fullDate))
     fun hourPick(h: Int) = StatsFilter(Kind.Hour, h.toString(), hourRange(h))
+    val inView = rangeLabel(view.from, view.to, view.toNow, today)
 
     val caption = when {
         pickedDay != null && pickedHour != null ->
             "${date(pickedDay).format(shortDate)}, ${hourRange(pickedHour)}: " +
                 formatWatchTime(series.value(Step.Hour, hourIndex(pickedDay, pickedHour)))
         pickedDay != null -> "${date(pickedDay).format(fullDate)}: ${formatWatchTime(series.value(Step.Day, pickedDay * 24))}"
+        // An hour of every day: in the days zoomed to, like the tiles, else in all of them.
+        pickedHour != null && zoomed -> "${hourRange(pickedHour)} each day, $inView: ${formatWatchTime(view.byHour[pickedHour])}"
         pickedHour != null -> "${hourRange(pickedHour)}, every day: ${formatWatchTime(stats.byHour[pickedHour])}"
-        else -> "${rangeLabel(view, today)} · ${formatWatchTime(view.watchedMs)}"
+        else -> "$inView · ${formatWatchTime(view.watchedMs)}"
     }
 
     val chart = @Composable {
@@ -553,8 +653,8 @@ private fun WatchTimeCard(
                     Step.Week -> scope.launch { window.animateTo(start.toDouble(), Step.Week.hours.toDouble()) }
                 }
             },
-            description = "Watch time chart, ${rangeLabel(view, today)}: " +
-                "${formatWatchTime(view.watchedMs)}. Its actions zoom in and out, and show earlier or later.",
+            description = "Watch time chart, $inView: ${formatWatchTime(view.watchedMs)}. " +
+                "Its actions zoom in and out, and show earlier or later.",
         )
     }
     val hint = @Composable {
@@ -565,16 +665,25 @@ private fun WatchTimeCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
-            if (!atStart) TextButton(onClick = { scope.launch { window.animateTo(last - span, span) } }) { Text("Show all") }
+            if (!showsAll) TextButton(onClick = { scope.launch { window.animateTo(window.last - window.maxSpan, window.maxSpan) } }) { Text("Show all") }
         }
     }
     val facts = @Composable { m: Modifier ->
+        // A day's average from the first hour anything (of what's picked) could have been
+        // watched, to now: not over the hours of today still to come.
+        val firstHour = max(window.first.roundToLong(), (series.firstDay ?: today) * 24)
+        val nowHour = hourIndexAt(now) + 1
+        fun perDay(ms: Long, from: Long, to: Long): Long? {
+            val hours = min(to, nowHour) - max(from, firstHour)
+            return if (hours < 24) null else ms * 24 / hours
+        }
+        val busiest = if (zoomed) view.busiestDay?.let { it to view.busiestMs } else series.days.maxByOrNull { it.value }?.toPair()
+        val average = if (zoomed) perDay(view.watchedMs, view.from, view.to) else perDay(stats.watchedMs, firstHour, last)
+        val byHour = if (zoomed) view.byHour else stats.byHour
         Column(m, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            series.days.maxByOrNull { it.value }?.let { (busiest, ms) ->
-                SideFact("Busiest day", date(busiest).format(busiestDate), formatWatchTime(ms))
-            }
-            SideFact("Daily average", formatWatchTime(stats.watchedMs / (today - firstDay + 1).coerceAtLeast(1)), null)
-            stats.byHour.indices.maxByOrNull { stats.byHour[it] }?.takeIf { stats.byHour[it] > 0 }?.let { h ->
+            busiest?.let { (day, ms) -> SideFact("Busiest day", date(day).format(busiestDate), formatWatchTime(ms)) }
+            average?.let { SideFact("Daily average", formatWatchTime(it), null) }
+            byHour.indices.maxByOrNull { byHour[it] }?.takeIf { byHour[it] > 0 }?.let { h ->
                 SideFact("You usually watch around", aroundLabel(h), null)
             }
         }
@@ -610,48 +719,79 @@ private fun SideFact(label: String, value: String, detail: String?) {
 }
 
 /**
- * What the watch time chart shows: the hours [from] to [to] (hour indexes, [to] not included),
- * whether that's up to now, and the watch time in it.
+ * The bars the watch time chart shows: the hours [from] to [to] (hour indexes, [to] not
+ * included), whether that's up to now, and the watch time in them: in all, by the hour of the
+ * day ([byHour]), and on the day with the most of it ([busiestDay], null for none).
  */
-private data class TimeView(val from: Long, val to: Long, val toNow: Boolean, val watchedMs: Long)
+private data class TimeView(
+    val from: Long,
+    val to: Long,
+    val toNow: Boolean,
+    val watchedMs: Long,
+    val byHour: List<Long>,
+    val busiestDay: Long?,
+    val busiestMs: Long,
+)
 
-private fun viewOf(series: TimeSeries, window: TimeWindow, today: Long): TimeView {
-    val from = floor(window.start).toLong()
-    val to = min(ceil(window.end).toLong(), (today + 1) * 24)
+/** What's in the bars from [bars]'s first hour to its second, the chart going up to [last] (the end of today). */
+private fun viewOf(series: TimeSeries, bars: Pair<Long, Long>, last: Long): TimeView {
+    val (from, to) = bars
     var ms = 0L
-    // The days in view hold every hour in view: add up those.
+    val byHour = LongArray(24)
+    var busiestDay: Long? = null
+    var busiestMs = 0L
+    // The days in view hold every hour in view: add up those. The busiest day goes by its
+    // whole day, also when it's cut off at an edge (zoomed in to hours).
     var d = Math.floorDiv(from, 24L)
     while (d * 24 < to) {
-        if (series.value(Step.Day, d * 24) > 0) {
-            for (h in max(from, d * 24) until min(to, d * 24 + 24)) ms += series.value(Step.Hour, h)
+        val wholeDay = series.value(Step.Day, d * 24)
+        if (wholeDay > 0) {
+            for (h in max(from, d * 24) until min(to, d * 24 + 24)) {
+                val v = series.value(Step.Hour, h)
+                ms += v
+                byHour[Math.floorMod(h, 24L).toInt()] += v
+            }
+            if (wholeDay > busiestMs) {
+                busiestMs = wholeDay
+                busiestDay = d
+            }
         }
         d++
     }
-    return TimeView(from, to, toNow = window.end >= window.last - 0.5, ms)
+    return TimeView(from, to, toNow = to >= last, ms, byHour.asList(), busiestDay, busiestMs)
 }
 
+/** The hour index ([hourIndex]) of the hour [at] is in, here. */
+private fun hourIndexAt(at: Long): Long =
+    Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).let { hourIndex(it.toLocalDate().toEpochDay(), it.hour) }
+
+private val monthDay = DateTimeFormatter.ofPattern("MMM d")
+private val monthDayYear = DateTimeFormatter.ofPattern("MMM d, yyyy")
+
 /**
- * What the chart shows, for its caption. Days: "Last 30 days" or "Today" when it's up to now,
- * otherwise "Nov 1 – Nov 20". Zoomed in to hours (3 days or less), the hours too:
- * "Nov 24, 6:00–12:00", "Nov 23, 9:00 – Nov 24, 7:00". With the year when it isn't this one.
+ * The hours [from] to [to] (hour indexes, [to] not included; [toNow]: up to the end of today),
+ * for a caption. Days: "Last 30 days" or "Today" when it's up to now, otherwise "Nov 1 – Nov
+ * 20". Zoomed in to hours (about 3 days or less, not whole days), the hours too: "Nov 24,
+ * 6:00–12:00", "Nov 23, 9:00 – Nov 24, 7:00". With the year when it isn't this one.
  */
-private fun rangeLabel(view: TimeView, today: Long): String {
+private fun rangeLabel(from: Long, to: Long, toNow: Boolean, today: Long): String {
     val thisYear = LocalDate.ofEpochDay(today).year
     fun date(d: Long): String {
         val date = LocalDate.ofEpochDay(d)
-        return date.format(DateTimeFormatter.ofPattern(if (date.year == thisYear) "MMM d" else "MMM d, yyyy"))
+        return date.format(if (date.year == thisYear) monthDay else monthDayYear)
     }
-    val first = Math.floorDiv(view.from, 24L)
-    val last = Math.floorDiv(view.to - 1, 24L)
-    val wholeDays = Math.floorMod(view.from, 24L) == 0L && Math.floorMod(view.to, 24L) == 0L
-    if (view.to - view.from <= 72 && !wholeDays) {
-        val start = "${date(first)}, ${hourLabel(Math.floorMod(view.from, 24L).toInt())}"
-        val endHour = Math.floorMod(view.to - 1, 24L).toInt() + 1 // the end of its last hour: up to 24:00
+    val first = Math.floorDiv(from, 24L)
+    val last = Math.floorDiv(to - 1, 24L)
+    val wholeDays = Math.floorMod(from, 24L) == 0L && Math.floorMod(to, 24L) == 0L
+    // Hour bars go up to 3 days, and one cut off at each edge counts whole: up to 73 hours.
+    if (to - from <= HOURS_UP_TO + 1 && !wholeDays) {
+        val start = "${date(first)}, ${hourLabel(Math.floorMod(from, 24L).toInt())}"
+        val endHour = Math.floorMod(to - 1, 24L).toInt() + 1 // the end of its last hour: up to 24:00
         return if (first == last) "$start–$endHour:00" else "$start – ${date(last)}, $endHour:00"
     }
     return when {
-        view.toNow && first == today -> "Today"
-        view.toNow -> "Last ${today - first + 1} days"
+        toNow && first == today -> "Today"
+        toNow -> "Last ${today - first + 1} days"
         first == last -> date(first)
         else -> "${date(first)} – ${date(last)}"
     }
@@ -688,7 +828,7 @@ private fun SittingsCard(s: SittingStats?, narrowed: Boolean) {
         }
         Column {
             if (s.sittings == 0) {
-                Note("None in this range.")
+                Note("None in this time.")
             } else {
                 Headline(s.sittings.toString(), "sitting${if (s.sittings == 1) "" else "s"} · ${formatWatchTime(s.playedMs / s.sittings)} on average")
             }
@@ -839,14 +979,15 @@ private fun TopChannelsCard(stats: WatchStats, picked: StatsFilter?, onPick: (St
 
 /** YouTube's categories of what you watch: the top 4, the rest a tap away. A pick. */
 @Composable
-private fun CategoriesCard(stats: WatchStats, picked: StatsFilter?, onPick: (StatsFilter) -> Unit) {
+private fun CategoriesCard(stats: WatchStats, anySaved: Boolean, picked: StatsFilter?, onPick: (StatsFilter) -> Unit) {
     val selected = picked?.key
     val categories = stats.categories
     val most = categories.maxOfOrNull { it.watchedMs }?.coerceAtLeast(1) ?: 1
     val caption = if (stats.withCategory < stats.videos) "${stats.withCategory} of ${videoCount(stats.videos)} have one" else "By watch time"
     ChartCard("Categories", caption) {
         if (categories.isEmpty()) {
-            Note("Categories are saved for videos you watch from now on.")
+            // Some videos in the range have one: it isn't new, just not in these.
+            Note(if (anySaved) "None of these videos has a category saved." else "Categories are saved for videos you watch from now on.")
             return@ChartCard
         }
         TopRows(categories, count = 4, isPicked = { it.key == selected }, seeAll = { "See all $it categories" }) { c ->
@@ -865,16 +1006,22 @@ private fun CategoriesCard(stats: WatchStats, picked: StatsFilter?, onPick: (Sta
 
 /**
  * What you hid from For you: the channels you said not to recommend and the videos you're
- * not interested in, the latest first, each with Show again.
+ * not interested in, the latest first, each with Show again. Those hidden from [from] to
+ * [until] (null: from the start, and up to now), like the rest of the tab; [noneHere] says
+ * why there are none in that time when there are some at other times.
  */
 @Composable
 private fun NotInterestedCard(
     feedback: ForYouFeedback,
+    from: Long?,
+    until: Long?,
+    noneHere: String,
     onShowChannel: (HiddenChannel) -> Unit,
     onShowVideo: (NotInterested) -> Unit,
 ) {
-    val channels = feedback.hiddenChannels
-    val videos = remember(feedback) { feedback.notInterested.values.sortedByDescending { it.at } }
+    fun inTime(at: Long) = (from == null || at >= from) && (until == null || at < until)
+    val channels = remember(feedback, from, until) { feedback.hiddenChannels.filter { inTime(it.at) } }
+    val videos = remember(feedback, from, until) { feedback.notInterested.values.filter { inTime(it.at) }.sortedByDescending { it.at } }
     val counts = listOfNotNull(
         channels.size.takeIf { it > 0 }?.let { "$it channel${if (it == 1) "" else "s"}" },
         videos.size.takeIf { it > 0 }?.let { videoCount(it) },
@@ -882,6 +1029,10 @@ private fun NotInterestedCard(
     ChartCard("Not interested", if (counts.isEmpty()) "Hidden from For you" else "Hidden from For you · ${counts.joinToString(", ")}") {
         if (feedback.isEmpty) {
             Note("Nothing hidden. In For you, ⋮ on a video has Not interested and Don't recommend channel.")
+            return@ChartCard
+        }
+        if (channels.isEmpty() && videos.isEmpty()) {
+            Note(noneHere)
             return@ChartCard
         }
         if (channels.isNotEmpty()) {
@@ -915,13 +1066,17 @@ private fun SourceCard(stats: WatchStats, since: Long?, picked: StatsFilter?, on
     val most = stats.bySource.maxOfOrNull { it.watchedMs }?.coerceAtLeast(1) ?: 1
     val tracked = since?.let { "tracked since ${Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(shortDate)}" }
     val caption = when {
-        stats.withSource == 0 -> "Recorded from now on"
+        stats.withSource == 0 -> tracked?.replaceFirstChar { it.uppercase() } ?: "Recorded from now on"
         stats.withSource < stats.videos -> listOfNotNull("${stats.withSource} of ${videoCount(stats.videos)}", tracked).joinToString(" · ")
         else -> tracked ?: "By watch time"
     }
     ChartCard("Where you open videos", caption) {
         if (stats.bySource.isEmpty()) {
-            Note("Where you open each video from (For you, Subscriptions, Up next, search…) is recorded from now on.")
+            Note(
+                // Recorded already, just not for these (watched before it was, say).
+                if (tracked != null) "Not recorded for these videos: it's $tracked."
+                else "Where you open each video from (For you, Subscriptions, Up next, search…) is recorded from now on.",
+            )
             return@ChartCard
         }
         Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
@@ -1074,18 +1229,34 @@ private fun formatSkipped(ms: Long): String {
 /**
  * How the app's guesses at what you'd open went (Prefetcher): how many of the videos you
  * opened were ready and the time that saved, by where you opened them, how often each kind
- * of guess it got ready was opened, and what it does now at each moment it guesses.
+ * of guess it got ready was opened, and what it does now at each moment it guesses. In
+ * [period]: part of what the log keeps when [narrowed] (a shorter range, the chart zoomed in),
+ * or none of it when not [kept] (zoomed in to longer ago). Before it has done anything at all
+ * ([anyYet]), what it's for.
  */
 @Composable
-private fun ReadyCard(stats: GuessStats, on: Boolean) {
-    ChartCard("Ready before you tapped", "Last 30 days") {
+private fun ReadyCard(stats: GuessStats, on: Boolean, anyYet: Boolean, period: String, narrowed: Boolean, kept: Boolean) {
+    ChartCard("Ready before you tapped", period) {
         if (stats.opened == 0 && stats.fetched == 0) {
             Note(
-                if (on) "Nothing yet. When you're about to pick a video (you stop scrolling a list, the app opens, a " +
-                    "video ends, you pick a channel, For you loads), it gets the likeliest ready, so they start sooner. " +
-                    "How often it's right shows up here."
-                else "Off in Settings (Get likely videos ready).",
+                when {
+                    !on -> "Off in Settings (Get likely videos ready)."
+                    !anyYet || !narrowed -> "Nothing yet. When you're about to pick a video (you stop scrolling a list, the app " +
+                        "opens, a video ends, you pick a channel, For you loads), it gets the likeliest ready, so they start " +
+                        "sooner. How often it's right shows up here."
+                    !kept -> "Not kept this far back: the app keeps the last ${GuessLog.KEEP_DAYS} days of this."
+                    else -> "Nothing opened or got ready in this time."
+                },
             )
+            // Nothing in this stretch, but what it does now still holds (paused, say).
+            if (on && anyYet && narrowed) {
+                Text(
+                    readyStatus(stats, on),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
             return@ChartCard
         }
         val saved = when {

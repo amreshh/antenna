@@ -99,7 +99,12 @@ class SubscriptionToolsTest {
     @Test
     fun `only a channel YouTube says doesn't exist, or was terminated, counts as gone`() {
         assertTrue(SubscriptionCleanup.isGone(ContentNotAvailableException("This channel does not exist.")))
+        assertTrue(SubscriptionCleanup.isGone(ContentNotAvailableException("This channel doesn't exist."))) // NewPipe's, for a 404
+        assertTrue(SubscriptionCleanup.isGone(ContentNotAvailableException("Got error: \"This channel does not exist.\""))) // YouTube's alert
         assertTrue(SubscriptionCleanup.isGone(AccountTerminatedException("This account has been terminated.")))
+        // The same exception for any other error YouTube answers with: that says nothing about the channel.
+        assertFalse(SubscriptionCleanup.isGone(ContentNotAvailableException("Got error:\"INTERNAL\": Internal error encountered.")))
+        assertFalse(SubscriptionCleanup.isGone(ContentNotAvailableException("Got error: \"Something went wrong\"")))
         // Also "not available" errors, but about the viewer, not the channel:
         assertFalse(SubscriptionCleanup.isGone(GeographicRestrictionException("Not available in your country")))
         assertFalse(SubscriptionCleanup.isGone(AgeRestrictedContentException("Age-restricted")))

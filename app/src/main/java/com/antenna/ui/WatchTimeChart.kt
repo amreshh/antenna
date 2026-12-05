@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
@@ -28,6 +29,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -37,13 +40,16 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.antenna.data.formatWatchTime
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToLong
 
 // The Analytics tab's watch time chart: watch time over time, which pinching zooms in from
 // weeks to days to the hours of a day, and dragging scrolls back through the history. Times
@@ -136,28 +142,100 @@ internal class TimeSeries(hourly: Map<Long, Long>) {
 
 /**
  * What the chart shows: from [start] for [span] hours, between [first] and [last] (the start of
- * the first day it can show, and the end of today). Pinching zooms it, dragging moves it.
+ * the first day it can show, and the end of today). At first it shows all of that, or the last
+ * year of it. Pinching zooms it, dragging moves it.
  */
 @Stable
-internal class TimeWindow(start: Double, span: Double) {
-    var start by mutableDoubleStateOf(start)
+internal class TimeWindow(first: Double, last: Double) {
+    var first by mutableDoubleStateOf(first)
         private set
-    var span by mutableDoubleStateOf(span)
+    var last by mutableDoubleStateOf(max(last, first + MIN_SPAN_HOURS))
+        private set
+    var start by mutableDoubleStateOf(first)
+        private set
+    var span by mutableDoubleStateOf(MIN_SPAN_HOURS)
         private set
     val end: Double get() = start + span
 
-    var first = start
-        private set
-    var last = start + span
-        private set
+    // How wide the chart's bars have to fit (px), and the narrowest a bar can be: for [step].
+    private var plotWidthPx by mutableFloatStateOf(0f)
+    private var minSlotPx by mutableFloatStateOf(1f)
 
-    private val maxSpan get() = min(MAX_SPAN_HOURS, last - first).coerceAtLeast(MIN_SPAN_HOURS)
+    /** The animation running ([animateTo]) and a drag's fling ([flinging]), if any: whatever moves it next stops them. */
+    private var animation: Job? = null
+    private var fling: Job? = null
 
-    /** It can show from [first] to [last]; it's moved inside if it's outside. */
+    init {
+        showAll()
+    }
+
+    /** The most it can show at once: all of it, but no more than a year. */
+    val maxSpan get() = min(MAX_SPAN_HOURS, last - first).coerceAtLeast(MIN_SPAN_HOURS)
+
+    /** Whether it's zoomed out as far as it goes: it shows all of it, or a year when there's more. */
+    val zoomedOut: Boolean get() = span >= maxSpan - 0.5
+
+    /** Whether it shows the end of it, zoomed out as far as it goes: as it does at first. */
+    val showsAll: Boolean get() = zoomedOut && end >= last - 0.5
+
+    /** The chart's bars: hours, days or weeks, as wide as it is ([measured]); hours until then. */
+    val step: Step get() = if (plotWidthPx > 0f) stepFor(span, plotWidthPx, minSlotPx) else Step.Hour
+
+    /** The chart has been laid out: its bars are [plotWidthPx] across, each at least [minSlotPx]. */
+    fun measured(plotWidthPx: Float, minSlotPx: Float) {
+        this.minSlotPx = minSlotPx
+        this.plotWidthPx = plotWidthPx
+    }
+
+    /**
+     * It can show from [first] to [last]. If it showed all of it (or every bar of it, zoomed in
+     * a hair), it shows all of that too (a new day, another range); else it stays where it is,
+     * moved inside if it's outside.
+     */
     fun setBounds(first: Double, last: Double) {
+        val all = showsAll || showsEveryBar
         this.first = first
         this.last = max(last, first + MIN_SPAN_HOURS)
-        show(start, span)
+        if (all) showAll() else show(start, span)
+    }
+
+    /** Shows all of it, or its last year: as at first. */
+    fun showAll() {
+        stop()
+        show(last - maxSpan, maxSpan)
+    }
+
+    /** Animates to show [span] hours from [start] (TalkBack's zoom actions, a tapped week, Show all). */
+    suspend fun animateTo(start: Double, span: Double) {
+        stop()
+        val job = currentCoroutineContext()[Job]
+        animation = job
+        val fromStart = this.start
+        val fromSpan = this.span
+        try {
+            animate(0f, 1f) { t, _ -> show(fromStart + (start - fromStart) * t, fromSpan + (span - fromSpan) * t) }
+        } finally {
+            if (animation === job) animation = null
+        }
+    }
+
+    /** Stops the animation or the fling running, if any: the fingers move it, another range. */
+    fun stop() {
+        animation?.cancel()
+        animation = null
+        stopFling()
+    }
+
+    /** A drag's fling, [job], goes on moving it: [stop] ends it too, as does the next touch ([stopFling]). */
+    fun flinging(job: Job) {
+        stop()
+        fling = job
+    }
+
+    /** Stops a fling: a touch catches it, as in a list. */
+    fun stopFling() {
+        fling?.cancel()
+        fling = null
     }
 
     /** Shows [span] hours from [start], as far as the bounds allow. */
@@ -181,23 +259,45 @@ internal class TimeWindow(start: Double, span: Double) {
         return start != before
     }
 
-    /** Whether it shows the last [span] hours, up to [last]: as it does at first. */
-    fun showsLast(span: Double): Boolean = abs(this.span - span) < 0.5 && abs(end - last) < 0.5
+    /**
+     * The hours of the bars in view (hour indexes, the second not included): a bar cut off at
+     * an edge counts whole, as its height shows all of it. Within [first] and [last].
+     */
+    fun bars(step: Step = this.step): Pair<Long, Long> {
+        val from = barStart(floor(start + EDGE).toLong(), step)
+        val to = barStart(ceil(end - EDGE).toLong() - 1, step) + step.hours
+        return max(from, first.roundToLong()) to min(to, last.roundToLong())
+    }
+
+    /** Whether every bar is in view, some maybe cut off at the edges. */
+    private val showsEveryBar: Boolean get() = bars().let { (from, to) -> from <= first.roundToLong() && to >= last.roundToLong() }
+
+    /**
+     * The hours it's zoomed in to, as whole bars ([bars]); null when it's zoomed out as far as
+     * it goes, or every bar is in view: then it shows all of it, as far as the rest of the tab
+     * goes.
+     */
+    fun zoomedTo(): Pair<Long, Long>? = if (zoomedOut || showsEveryBar) null else bars()
 
     companion object {
-        /** Kept across rotation, and while the tab is in the background: where it was, and how far zoomed. */
+        /** Less than this past an hour is still that hour (rounding in the sums of a pinch). */
+        private const val EDGE = 1e-6
+
+        /**
+         * Kept while the tab is away (and if Android closes the app meanwhile): exactly where it
+         * was, how far zoomed, and how wide its bars had to fit, so it comes back with the same
+         * bars, laid out or not yet.
+         */
         val Saver = Saver<TimeWindow, List<Double>>(
-            save = { listOf(it.start, it.span) },
-            restore = { TimeWindow(it[0], it[1]) },
+            save = { listOf(it.first, it.last, it.start, it.span, it.plotWidthPx.toDouble(), it.minSlotPx.toDouble()) },
+            restore = { s ->
+                TimeWindow(s[0], s[1]).apply {
+                    show(s[2], s[3])
+                    measured(s[4].toFloat(), s[5].toFloat())
+                }
+            },
         )
     }
-}
-
-/** Animates [window] to show [span] hours from [start] (the zoom buttons for TalkBack, a tapped week). */
-internal suspend fun TimeWindow.animateTo(start: Double, span: Double) {
-    val fromStart = this.start
-    val fromSpan = this.span
-    animate(0f, 1f) { t, _ -> show(fromStart + (start - fromStart) * t, fromSpan + (span - fromSpan) * t) }
 }
 
 /** A label along the bottom: [text] centred under the hour index [at] (a bar's middle). */
@@ -301,11 +401,14 @@ internal fun WatchTimeChart(
     val scope = rememberCoroutineScope()
     val decay = rememberSplineBasedDecay<Float>()
     val tap by rememberUpdatedState(onTap)
+    val density = LocalDensity.current
 
     Canvas(
         modifier
             .fillMaxWidth()
             .height(ChartHeight)
+            // The window works out the bars from this too, for the rest of the tab.
+            .onSizeChanged { with(density) { window.measured((it.width - AxisWidth.toPx()).coerceAtLeast(1f), MinSlot.toPx()) } }
             .semantics {
                 contentDescription = description
                 customActions = listOf(
@@ -316,10 +419,9 @@ internal fun WatchTimeChart(
                 )
             }
             .pointerInput(window) {
-                var fling: Job? = null // a drag's fling, stopped by the next touch
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    fling?.cancel()
+                    window.stopFling()
                     val gutter = AxisWidth.toPx()
                     val width = (size.width - gutter).coerceAtLeast(1f)
                     val slop = viewConfiguration.touchSlop
@@ -331,6 +433,7 @@ internal fun WatchTimeChart(
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) break
                         if (pressed.size > 1) {
+                            if (!zooming) window.stop() // the fingers take over from an animation
                             zooming = true
                             val focus = ((event.calculateCentroid(useCurrent = true).x - gutter) / width).coerceIn(0f, 1f)
                             window.zoom(event.calculateZoom(), focus)
@@ -347,8 +450,9 @@ internal fun WatchTimeChart(
                             val moved = change.position - down.position
                             if (abs(moved.x) > slop && abs(moved.x) > abs(moved.y)) {
                                 panning = true
+                                window.stop()
                             } else if (abs(moved.y) > slop) {
-                                return@awaitEachGesture // up or down: the page scrolls
+                                return@awaitEachGesture // up or down: the page scrolls, and an animation goes on
                             }
                         }
                         if (panning) {
@@ -360,16 +464,19 @@ internal fun WatchTimeChart(
                     when {
                         panning -> {
                             val perPx = window.span / width
-                            fling = scope.launch {
-                                var last = 0f
-                                AnimationState(0f, velocity.calculateVelocity().x).animateDecay(decay) {
-                                    val moved = window.pan(-(value - last) * perPx)
-                                    last = value
-                                    if (!moved) cancelAnimation()
-                                }
-                            }
+                            window.flinging(
+                                scope.launch {
+                                    var last = 0f
+                                    AnimationState(0f, velocity.calculateVelocity().x).animateDecay(decay) {
+                                        val moved = window.pan(-(value - last) * perPx)
+                                        last = value
+                                        if (!moved) cancelAnimation()
+                                    }
+                                },
+                            )
                         }
                         !zooming -> {
+                            window.stop()
                             val step = stepFor(window.span, width, MinSlot.toPx())
                             val at = window.start + ((down.position.x - gutter) / width).coerceIn(0f, 1f) * window.span
                             tap(step, barStart(floor(at).toLong(), step))

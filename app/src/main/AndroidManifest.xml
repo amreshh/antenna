@@ -33,13 +33,14 @@
         links shared from or opened in other apps. singleTask: a link plays in the app that's
         already open (Back returns to the video that was playing) instead of starting a second
         copy with a second player. The config changes are handled by the screen itself, so
-        rotating, resizing or switching dark mode doesn't interrupt the video.
+        rotating, resizing, switching dark mode or plugging in a keyboard doesn't interrupt the
+        video.
         -->
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode">
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

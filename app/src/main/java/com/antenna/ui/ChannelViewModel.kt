@@ -1,6 +1,7 @@
 package com.antenna.ui
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.antenna.data.Channel
@@ -26,6 +27,8 @@ data class ChannelUiState(
     val loading: Boolean = false,
     val error: String? = null,
     val canLoadMore: Boolean = false,
+    /** The next page didn't load: why. The list ends with it, and Try again. */
+    val moreError: String? = null,
 )
 
 /** One channel's page (ChannelScreen): its videos, loaded a page at a time as you scroll. */
@@ -41,14 +44,18 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
     private var nextPage: Page? = null
     private var job: Job? = null
 
+    /** When the page shown loaded (SystemClock.elapsedRealtime). */
+    private var loadedAt = 0L
+
     /**
      * Shows [channel]: straight away with what the list it was tapped in knew (name and
      * avatar), then with its page once that loads. Opening the one already shown keeps it,
-     * unless it failed to load.
+     * unless it failed to load, or loaded more than [FRESH_FOR_MS] ago (it has new uploads, maybe).
      */
     fun open(channel: Channel) {
         val current = _state.value
-        if (current.channel?.url == channel.url && current.error == null) return
+        val fresh = current.loading || SystemClock.elapsedRealtime() - loadedAt < FRESH_FOR_MS
+        if (current.channel?.url == channel.url && current.error == null && fresh) return
         job?.cancel()
         videosTab = null
         nextPage = null
@@ -58,6 +65,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                 val page = YouTubeRepository.channel(channel.url)
                 videosTab = page.videosTab
                 nextPage = page.nextPage
+                loadedAt = SystemClock.elapsedRealtime()
                 _state.update {
                     it.copy(
                         channel = page.channel,
@@ -80,7 +88,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         val tab = videosTab ?: return
         val page = nextPage ?: return
         if (_state.value.loading) return
-        _state.update { it.copy(loading = true) }
+        _state.update { it.copy(loading = true, moreError = null) }
         job = viewModelScope.launch {
             try {
                 val (items, next) = YouTubeRepository.channelMore(channel, tab, page)
@@ -95,7 +103,8 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(loading = false, canLoadMore = false, error = e.readable()) }
+                // The page to load stays, for Try again.
+                _state.update { it.copy(loading = false, moreError = e.readable()) }
             }
         }
     }
@@ -105,3 +114,6 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         if (store.isSubscribed(channel.url)) store.unsubscribe(channel.url) else store.subscribe(channel)
     }
 }
+
+/** A channel page opened again within this keeps what it shows: 15 minutes. */
+private const val FRESH_FOR_MS = 15 * 60 * 1000L

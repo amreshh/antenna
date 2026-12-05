@@ -122,7 +122,7 @@ class Prefetcher private constructor(context: Context) {
             val log = withContext(oneAtATime) { _log.value }
             val taps = tapPositions(log.opens)
             val depth = taps.depth(source, GuessLog.LIST_GUESSES, GuessLog.MAX_LIST_GUESSES)
-            val skip = log.readyOrOnScreenIds(now)
+            val skip = log.readyOrOnScreenIds(now, kept = YouTubeRepository::hasDetails)
             val entries = history.entries.value.values
             val first = channel?.let { leftOffOrNext(it, entries, list, now) }
             val picks = (listOfNotNull(first) + onScreenCandidates(shown, source, depth, entries, taps))
@@ -171,7 +171,8 @@ class Prefetcher private constructor(context: Context) {
             Guess(videoIdOf(c.video.url)!!, now, c.reason, c.video.channelKey(), rank = i + 1, fetched = i < fetch, moment = moment, list = list)
         }
         change { it.guessed(guesses, now) }
-        Log.i(TAG, "$moment${list?.let { " ($it)" }.orEmpty()}: guessed ${guesses.joinToString { "${it.videoId} (${it.reason})" }}; fetching $fetch")
+        // Debug builds only (proguard-rules.pro): it names the videos.
+        Log.d(TAG, "$moment${list?.let { " ($it)" }.orEmpty()}: guessed ${guesses.joinToString { "${it.videoId} (${it.reason})" }}; fetching $fetch")
         guesses.filter { it.fetched }.forEachIndexed { i, g ->
             try {
                 YouTubeRepository.prefetch(watchUrl(g.videoId))
@@ -185,7 +186,7 @@ class Prefetcher private constructor(context: Context) {
                 change { log -> rest.fold(log.copy(pausedUntil = now + PAUSE_MS)) { l, r -> l.notFetched(r) } }
                 return
             } catch (e: Exception) {
-                Log.i(TAG, "Couldn't fetch ${g.videoId}: ${e.message}") // gone, or no connection
+                Log.d(TAG, "Couldn't fetch ${g.videoId}: ${e.message}") // gone, or no connection
                 change { it.notFetched(g) }
             }
         }
@@ -198,7 +199,8 @@ class Prefetcher private constructor(context: Context) {
     fun onVideoOpened(url: String, source: OpenSource? = null, position: Int = -1) {
         val id = videoIdOf(url) ?: return
         val now = System.currentTimeMillis()
-        change { it.opened(id, now, source, position) }
+        val kept = YouTubeRepository.hasDetails(id) // now, before the player asks for them
+        change { it.opened(id, now, source, position, kept) }
     }
 
     /** The video at [url] started playing; fetching its details took [detailsMs]. */

@@ -33,6 +33,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.antenna.data.Channel
 import com.antenna.data.OpenSource
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /**
  * A channel's page, opened from its avatar in the search results: who it is, a Subscribe
@@ -108,16 +111,17 @@ fun ChannelScreen(
 
             videoItems(state.items, wide, onClick = { onOpenVideo(it, positionOf(state.items, it)) })
 
-            if (state.loading || state.canLoadMore) {
-                fullWidthItem(key = "more") {
-                    if (state.canLoadMore && !state.loading) {
-                        // reached the bottom: fetch the next page
-                        LaunchedEffect(state.items.size) { vm.loadMore() }
-                    }
-                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+            if (state.items.isEmpty()) {
+                if (state.loading) {
+                    fullWidthItem(key = "more") {
+                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
                     }
                 }
+            } else if (state.loading || state.canLoadMore) {
+                // At the bottom: the next page, or why it didn't load, with Try again.
+                loadMoreItem(state.loading, state.moreError, loaded = state.items.size, onLoadMore = vm::loadMore, inset = if (wide) 0.dp else 16.dp)
             }
         }
     }
@@ -157,10 +161,12 @@ private fun ChannelHeader(
                 )
             }
         }
+        var confirm by remember { mutableStateOf(false) }
         if (subscribed) {
-            OutlinedButton(onClick = onToggleSubscribe) { Text("Subscribed") }
+            OutlinedButton(onClick = { confirm = true }) { Text("Subscribed") }
         } else {
             Button(onClick = onToggleSubscribe) { Text("Subscribe") }
         }
+        if (confirm && subscribed) ConfirmUnsubscribe(channel.name, onConfirm = onToggleSubscribe, onDismiss = { confirm = false })
     }
 }

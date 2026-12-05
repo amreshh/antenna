@@ -124,24 +124,35 @@ class WatchLogStore private constructor(context: Context) {
         } catch (_: IOException) {
             emptyList() // nothing watched yet
         }
-        // The one that was playing when the app was closed, as far as it got.
-        val recovered = runCatching { spanFromJson(playing.readText()) }.getOrNull()?.takeIf { it.playedMs >= MIN_SPAN_MS }
-        playing.delete()
+        // The one that was playing when the app was closed, as far as it got (unless it got
+        // into the log already: closed again before its checkpoint was deleted).
+        val recovered = runCatching { spanFromJson(playing.readText()) }.getOrNull()
+            ?.takeIf { r -> r.playedMs >= MIN_SPAN_MS && read.none { it.videoId == r.videoId && it.startedAt == r.startedAt } }
         val now = System.currentTimeMillis()
         val kept = (read + listOfNotNull(recovered)).filter { now - it.startedAt <= KEEP_DAYS * DAY_MS }
-        if (kept.size != read.size) rewrite(kept)
+        // Also when as many old ones went as one came back: the count alone wouldn't tell.
+        val saved = if (recovered != null || kept.size != read.size) rewrite(kept) else true
+        if (saved) playing.delete() // else it's recovered again next time
         _spans.value = kept
     }
 
-    /** The whole file again, written next to it and then put in its place, so it's never half-written. */
-    private fun rewrite(spans: List<WatchSpan>) {
+    /**
+     * The whole file again, written next to it, onto the disk, and then put in its place: it's
+     * never half-written, nor empty after a power cut. Whether that worked.
+     */
+    private fun rewrite(spans: List<WatchSpan>): Boolean {
         val next = File(file.path + ".new")
-        try {
-            next.writeText(spans.joinToString("") { it.toJson() + "\n" })
+        return try {
+            FileOutputStream(next).use { out ->
+                out.write(spans.joinToString("") { it.toJson() + "\n" }.toByteArray())
+                out.fd.sync()
+            }
             if (!next.renameTo(file)) throw IOException("couldn't replace ${file.name}")
+            true
         } catch (e: IOException) {
             Log.w(TAG, "Save failed", e)
             next.delete()
+            false
         }
     }
 
@@ -232,17 +243,18 @@ private const val REWATCH_MS = 30_000L
 /**
  * The sittings in [spans] (null without any): stretches less than half an hour apart are one
  * sitting. The sittings, what they played and what was played again count from [since] (null:
- * everything); the days in a row, over everything.
+ * everything) to [until] (null: now); the days in a row, over everything.
  */
 fun sittingStats(
     spans: List<WatchSpan>,
     now: Long,
     zone: ZoneId = ZoneId.systemDefault(),
     since: Long? = now - SITTING_DAYS * DAY_MS,
+    until: Long? = null,
 ): SittingStats? {
     if (spans.isEmpty()) return null
     val sorted = spans.sortedBy { it.startedAt }
-    val recent = sorted.filter { it.startedAt <= now && (since == null || it.startedAt >= since) }
+    val recent = sorted.filter { it.startedAt <= now && (until == null || it.startedAt < until) && (since == null || it.startedAt >= since) }
 
     var sittings = 0
     var videos = 0

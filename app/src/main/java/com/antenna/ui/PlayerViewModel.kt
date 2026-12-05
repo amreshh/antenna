@@ -311,15 +311,19 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
      */
     fun open(video: VideoItem, source: OpenSource, position: Int = -1) = open(video.url, source, position, video)
 
-    /** Opens the video at [url]: a link from another app has only that, a list also its [video]. */
-    fun open(url: String, source: OpenSource, position: Int = -1, video: VideoItem? = null) {
+    /**
+     * Opens the video at [url]: a link from another app has only that, a list also its
+     * [video]. At [startMs] when the link has a time (t=754), or else where you left off.
+     */
+    fun open(url: String, source: OpenSource, position: Int = -1, video: VideoItem? = null, startMs: Long? = null) {
         if (url.sameVideoAs(currentUrl)) {
+            startMs?.let(::playFrom)
             expand()
             return
         }
         backStack.clear()
         opened(url, source, position)
-        show(url, addToBackStack = false, video = video)
+        show(url, addToBackStack = false, video = video, startMs = startMs)
         expand()
     }
 
@@ -328,12 +332,20 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
      * app, or another video linked in the description ([source]): the video that's playing
      * goes on the back stack, so Back returns to it.
      */
-    fun openLink(url: String, source: OpenSource, position: Int = -1, video: VideoItem? = null) {
+    fun openLink(url: String, source: OpenSource, position: Int = -1, video: VideoItem? = null, startMs: Long? = null) {
         if (!url.sameVideoAs(currentUrl)) {
             opened(url, source, position)
-            show(url, addToBackStack = true, video = video)
+            show(url, addToBackStack = true, video = video, startMs = startMs)
+        } else {
+            startMs?.let(::playFrom)
         }
         expand()
+    }
+
+    /** A link to the video that's open, with a time: plays it from there. */
+    private fun playFrom(ms: Long) {
+        player.seekTo(ms)
+        player.play()
     }
 
     /** You opened [url] from [source], at [position] in its list (not Back to it): for the watch log, and the app's guesses. */
@@ -448,11 +460,24 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
      * and the qualities it has. Off the main thread: it asks the device's decoders what they
      * can play, which can take a while the first time.
      */
-    private suspend fun pickStreams(info: StreamInfo, chosen: Int?): Pair<MediaSource, List<Int>> =
-        withContext(Dispatchers.Default) {
-            StreamPicker.build(app, info, maxHeight = chosen ?: autoMaxHeight(), http = App.http, preferred = chosen) to
+    private suspend fun pickStreams(info: StreamInfo, chosen: Int?): Pair<MediaSource, List<Int>> {
+        val maxHeight = chosen ?: autoMaxHeight()
+        capQuality(maxHeight)
+        return withContext(Dispatchers.Default) {
+            StreamPicker.build(app, info, maxHeight = maxHeight, http = App.http, preferred = chosen) to
                 StreamPicker.qualities(app, info)
         }
+    }
+
+    /**
+     * A live stream's quality adapts by itself (StreamPicker picks the others' streams): the
+     * player keeps it to [maxHeight] too, the 480p mobile data one, say. As the long side of a
+     * 16:9 picture, so a portrait one gets the same quality as a landscape one.
+     */
+    private fun capQuality(maxHeight: Int) {
+        val longSide = ((maxHeight.toLong() * 16 + 8) / 9).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setMaxVideoSize(longSide, longSide).build()
+    }
 
     /**
      * The best quality Auto picks: the Settings max, or on mobile data (or another metered
@@ -473,6 +498,12 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
      * connection also tries again by itself once the device is back online ([retryWhenOnline]).
      */
     private fun onPlaybackError(error: PlaybackException) {
+        // A live stream paused for longer than it can go back: on from where it is now.
+        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+            player.seekToDefaultPosition()
+            player.prepare()
+            return
+        }
         // Media3's ERROR_CODE_IO_* codes, 2000-2999: network and HTTP problems.
         val network = error.errorCode in 2000..2999
         if (network && currentInfo != null && refreshes < MAX_REFRESHES) {
@@ -518,7 +549,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 if (url != currentUrl) return@launch
                 currentInfo = info
                 qualities = available
-                player.setMediaSource(source, position)
+                // A live stream goes on from where it is now: the old spot may be gone.
+                if (StreamPicker.isLive(info)) player.setMediaSource(source) else player.setMediaSource(source, position)
                 player.prepare()
                 player.playWhenReady = playWhenReady
             } catch (e: CancellationException) {
@@ -578,7 +610,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     // --- Loading ---------------------------------------------------------------------
 
     /** Opens [url]: [video] is what the list it was tapped in says about it, if it was. */
-    private fun show(url: String, addToBackStack: Boolean, autoplay: Boolean = true, video: VideoItem? = null) {
+    private fun show(url: String, addToBackStack: Boolean, autoplay: Boolean = true, video: VideoItem? = null, startMs: Long? = null) {
         endSpan() // before the video's gone
         saveProgress()
         if (addToBackStack) currentUrl?.let { backStack.addLast(it) }
@@ -608,11 +640,14 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         player.clearMediaItems()
         uiState = PlayerUiState.Loading
         val listed = video?.takeIf { url.sameVideoAs(it.url) }
-        loadJob = viewModelScope.launch { load(url, autoplay, listed) }
+        loadJob = viewModelScope.launch { load(url, autoplay, listed, startMs) }
     }
 
-    /** Loads [url]'s details and streams; [listed] is what's shown if it can't be played. */
-    private suspend fun load(url: String, autoplay: Boolean, listed: VideoItem?) {
+    /**
+     * Loads [url]'s details and streams; [listed] is what's shown if it can't be played. From
+     * [startMs] (a link's time), or else where you left off.
+     */
+    private suspend fun load(url: String, autoplay: Boolean, listed: VideoItem?, startMs: Long? = null) {
         val since = connectivity.comebacks.value
         try {
             coroutineScope<Unit> {
@@ -629,7 +664,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 // Resume where you left off, unless you'd basically finished it.
                 history.awaitLoaded()
                 val previous = history.entryFor(url)
-                val startAt = previous
+                val startAt = startMs ?: previous
                     ?.takeIf { !it.isWatched && it.positionMs > RESUME_MIN_MS }
                     ?.positionMs ?: 0L
 
@@ -640,7 +675,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 player.prepare()
                 preparedAt = SystemClock.elapsedRealtime()
                 player.playWhenReady = autoplay
-                if (startAt > 0 && autoplay) toast("Resuming from ${formatDuration(startAt / 1000)}")
+                if (startMs == null && startAt > 0 && autoplay) toast("Resuming from ${formatDuration(startAt / 1000)}")
 
                 // Add to history right away (like YouTube) and store the up-next list
                 // so the For you tab can use it.
@@ -725,7 +760,9 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         val player = exoPlayer ?: return
         val video = currentVideo ?: return
         val duration = player.duration
-        if (duration == C.TIME_UNSET || duration <= 0) return // not loaded yet, or a live stream
+        // Not loaded yet; or a live stream, whose "duration" is only the stretch it can go back
+        // in: near its end is now, not nearly watched.
+        if (duration == C.TIME_UNSET || duration <= 0 || player.isCurrentMediaItemLive) return
         val position = if (player.playbackState == Player.STATE_ENDED) duration else player.currentPosition
         history.record(video, position, duration)
     }
@@ -769,7 +806,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private fun guessWhatsNext() {
         val player = exoPlayer ?: return
         val duration = player.duration
-        if (endingGuessed || upNext.isEmpty() || duration == C.TIME_UNSET || duration <= 0) return
+        if (endingGuessed || upNext.isEmpty() || duration == C.TIME_UNSET || duration <= 0 || player.isCurrentMediaItemLive) return
         if (duration - player.currentPosition > minOf(duration / 5, ENDING_MS)) return
         endingGuessed = true
         prefetcher.onVideoEnding(upNext)
@@ -843,7 +880,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         val id = youtubeVideoId(link)
         when {
             id == null -> openElsewhere(uri)
-            id != currentUrl?.let(::videoIdOf) -> openLink(watchUrl(id), OpenSource.Link)
+            id != currentUrl?.let(::videoIdOf) -> openLink(watchUrl(id), OpenSource.Link, startMs = startSeconds(uri)?.times(1000))
             else -> startSeconds(uri)?.let { seconds ->
                 player.seekTo(seconds * 1000)
                 player.play()
@@ -858,7 +895,8 @@ private fun String.sameVideoAs(other: String?): Boolean =
     other != null && videoIdOf(this)?.let { it == videoIdOf(other) } == true
 
 /** Where a link's `t=` asks to start, in seconds: "90", "90s" or "1h2m3s". */
-private fun startSeconds(uri: Uri): Long? {
+internal fun startSeconds(uri: Uri): Long? {
+    if (!uri.isHierarchical) return null // "vnd.youtube:…" has no query to ask
     val t = uri.getQueryParameter("t") ?: uri.getQueryParameter("start") ?: return null
     t.toLongOrNull()?.let { return it }
     val (h, m, s) = Regex("""(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?""").matchEntire(t)?.destructured

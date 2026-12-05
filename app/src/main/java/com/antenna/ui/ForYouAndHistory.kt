@@ -197,7 +197,8 @@ class ForYouViewModel(app: Application) : AndroidViewModel(app) {
                 val next = current.withPage(expanded, lists)
                 load.value = next
                 val built = list.first { it != null && it.pages == next.more.size }!!
-                emptyPages = if (lists.isNotEmpty() && built.videos.size <= now.videos.size) emptyPages + 1 else 0
+                // Also a page whose picks all couldn't be had: that's not to go on for long.
+                emptyPages = if (expanded.isNotEmpty() && built.videos.size <= now.videos.size) emptyPages + 1 else 0
                 _more.value = MorePages(ended = emptyPages >= MAX_EMPTY_PAGES)
             } catch (e: CancellationException) {
                 throw e
@@ -210,8 +211,9 @@ class ForYouViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * The first [EXPAND_PER_PAGE] of [videos] not expanded yet ([expanded]) and not opened
      * (their up next lists are in the history already), and their up next lists. One whose
-     * list doesn't come (gone, age-restricted…) is passed over; when none comes, what went
-     * wrong with the first is thrown.
+     * list doesn't come (gone, age-restricted…) is passed over. When none comes for want of a
+     * connection, or with YouTube limiting requests, what went wrong with the first is thrown,
+     * and Try again asks for the same ones; when none can be had at all, they're passed over too.
      */
     private suspend fun expand(videos: List<VideoItem>, expanded: Set<String>): Pair<List<String>, List<List<VideoItem>>> =
         coroutineScope {
@@ -222,7 +224,8 @@ class ForYouViewModel(app: Application) : AndroidViewModel(app) {
                 .take(EXPAND_PER_PAGE)
                 .toList()
             val got = picks.map { (id, v) -> async { runCatching { upNextOf(id, v) } } }.awaitAll()
-            got.firstOrNull { it.isFailure }?.takeIf { got.all { r -> r.isFailure } }?.let { throw it.exceptionOrNull()!! }
+            val errors = got.mapNotNull { it.exceptionOrNull() }
+            if (got.isNotEmpty() && errors.size == got.size && errors.any { it.isConnectionProblem() || it.isLimited() }) throw errors.first()
             picks.map { it.first } to got.mapNotNull { it.getOrNull() }
         }
 

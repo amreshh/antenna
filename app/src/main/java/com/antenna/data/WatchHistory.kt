@@ -391,7 +391,30 @@ private val ID_PATTERN = Regex("""(?:v=|youtu\.be/|/shorts/|/live/|/embed/)([\w-
 
 /** YouTube video id from any watch / youtu.be / shorts link. */
 fun videoIdOf(url: String): String? =
-    youtubeVideoId(url) ?: ID_PATTERN.find(url)?.groupValues?.get(1)
+    plainLinkId(url) ?: youtubeVideoId(url) ?: ID_PATTERN.find(url)?.groupValues?.get(1)
+
+private const val WATCH_LINK = "https://www.youtube.com/watch?v="
+private const val SHORTS_LINK = "https://www.youtube.com/shorts/"
+
+/**
+ * The id in a link as the app and NewPipe write them, with nothing after it ([watchUrl]),
+ * which nearly all are: without NewPipe's link parser, which takes some 10 times as long (it
+ * throws and catches an exception for each one), and ids are looked up thousands of times
+ * for a For you list or the Analytics tab. Any other link: null.
+ */
+private fun plainLinkId(url: String): String? {
+    val start = when {
+        url.startsWith(WATCH_LINK) -> WATCH_LINK.length
+        url.startsWith(SHORTS_LINK) -> SHORTS_LINK.length
+        else -> return null
+    }
+    if (url.length != start + 11) return null
+    for (i in start until url.length) {
+        val c = url[i]
+        if (c !in 'a'..'z' && c !in 'A'..'Z' && c !in '0'..'9' && c != '_' && c != '-') return null
+    }
+    return url.substring(start)
+}
 
 /** The id of a YouTube video link, or null for any other link (no guessing from the URL's shape). */
 fun youtubeVideoId(url: String): String? =

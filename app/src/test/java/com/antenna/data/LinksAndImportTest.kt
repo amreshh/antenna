@@ -28,6 +28,10 @@ class LinksAndImportTest {
         listOf("https://example.com/", "not a link", "https://www.youtube.com/@somebody").forEach {
             assertNull(it, videoIdOf(it))
         }
+        // Shaped like the app's own links, but not quite: no id either.
+        listOf("https://www.youtube.com/watch?v=dQw4w9WgXc!", "https://www.youtube.com/watch?v=short", "https://www.youtube.com/shorts/").forEach {
+            assertNull(it, videoIdOf(it))
+        }
     }
 
     @Test
