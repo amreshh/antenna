@@ -22,6 +22,8 @@ data class FeedResult(
     /** The names of the channels that couldn't be loaded, and their urls. */
     val failedChannels: List<String>,
     val failedUrls: Set<String> = emptySet(),
+    /** Why each of those failed, by url. */
+    val errors: Map<String, Throwable> = emptyMap(),
 )
 
 /**
@@ -53,7 +55,7 @@ object FeedRepository {
             async(Dispatchers.IO) {
                 gate.withPermit {
                     val r = runCatching { fetchChannel(channel, skipPage = channel.url in skipPageFor) }
-                        .onFailure { Log.w(TAG, "Feed failed for ${channel.name}", it) }
+                        .onFailure { Log.d(TAG, "Feed failed for ${channel.name}", it) } // debug builds only: it names the channel
                     onProgress(done.incrementAndGet(), channels.size)
                     channel to r
                 }
@@ -67,6 +69,7 @@ object FeedRepository {
                 .sortedByDescending { it.uploadedAtMs },
             failedChannels = results.filter { it.second.isFailure }.map { it.first.name },
             failedUrls = results.filter { it.second.isFailure }.mapTo(HashSet()) { it.first.url },
+            errors = results.mapNotNull { (channel, r) -> r.exceptionOrNull()?.let { channel.url to it } }.toMap(),
         )
     }
 
@@ -75,7 +78,7 @@ object FeedRepository {
             fromRss(channel)
         } catch (e: Exception) {
             if (skipPage) throw e
-            Log.i(TAG, "RSS failed for ${channel.name}, falling back to channel page")
+            Log.d(TAG, "RSS failed for ${channel.name}, falling back to channel page")
             fromVideosTab(channel)
         }
 

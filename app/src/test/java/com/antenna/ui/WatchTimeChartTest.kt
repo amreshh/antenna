@@ -1,8 +1,11 @@
 package com.antenna.ui
 
+import androidx.compose.runtime.saveable.SaverScope
 import com.antenna.data.hourIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
@@ -85,8 +88,8 @@ class WatchTimeChartTest {
 
     @Test
     fun `zooming keeps the time under the fingers, within the bounds`() {
-        val w = TimeWindow(start = 1000.0, span = 100.0)
-        w.setBounds(first = 0.0, last = 2000.0)
+        val w = TimeWindow(first = 0.0, last = 2000.0)
+        w.show(1000.0, 100.0)
         w.zoom(2f, focus = 0.5f) // around 1050
         assertEquals(50.0, w.span, 1e-9)
         assertEquals(1025.0, w.start, 1e-9)
@@ -99,8 +102,8 @@ class WatchTimeChartTest {
 
     @Test
     fun `scrolling stops at the first day and at today`() {
-        val w = TimeWindow(start = 1000.0, span = 100.0)
-        w.setBounds(first = 0.0, last = 2000.0)
+        val w = TimeWindow(first = 0.0, last = 2000.0)
+        w.show(1000.0, 100.0)
         assertTrue(w.pan(500.0))
         assertEquals(1500.0, w.start, 1e-9)
         w.pan(10_000.0)
@@ -111,14 +114,83 @@ class WatchTimeChartTest {
     }
 
     @Test
-    fun `it knows when it shows the last days, as it does at first`() {
+    fun `at first it shows all of it, and goes on doing so on a new day or with another range, but not once zoomed in`() {
         val last = (day + 1) * 24.0
-        val span = 30 * 24.0
-        val w = TimeWindow(last - span, span)
-        w.setBounds(first = last - 400 * 24.0, last = last)
-        assertTrue(w.showsLast(span))
-        w.pan(-24.0)
-        assertFalse(w.showsLast(span))
+        val w = TimeWindow(first = last - 30 * 24.0, last = last)
+        assertTrue(w.showsAll)
+        assertEquals(30 * 24.0, w.span, 1e-9)
+        assertNull(w.zoomedTo())
+        w.setBounds(first = last - 30 * 24.0, last = last + 24.0) // the next day
+        assertTrue(w.showsAll)
+        assertEquals(31 * 24.0, w.span, 1e-9)
+        assertNull(w.zoomedTo()) // not zoomed in to the 30 days before it
+        w.show(last - 72.0, 48.0)
+        w.setBounds(first = last - 30 * 24.0, last = last + 48.0)
+        assertEquals(last - 72.0, w.start, 1e-9) // zoomed in: it stays
+        assertEquals(48.0, w.span, 1e-9)
+        assertFalse(w.showsAll)
+    }
+
+    @Test
+    fun `with more than a year, it shows the last year, and zoomed out all the way that's all of it, moved back or not`() {
+        val last = (day + 1) * 24.0
+        val w = TimeWindow(first = last - 400 * 24.0, last = last)
+        assertEquals(MAX_SPAN_HOURS, w.span, 1e-9)
+        assertTrue(w.showsAll)
+        w.pan(-240.0)
+        assertFalse(w.showsAll) // Show all takes it back
+        assertNull(w.zoomedTo()) // but the rest of the tab goes on showing all of it
+        w.zoom(2f, focus = 0.5f)
+        assertNotNull(w.zoomedTo())
+    }
+
+    @Test
+    fun `zoomed in, the bars in view count whole, cut off at an edge or not, within the bounds`() {
+        val w = TimeWindow(first = (day - 30) * 24.0, last = (day + 1) * 24.0)
+        w.measured(plotWidthPx = 1000f, minSlotPx = 10f)
+        // 4 days from 3:24: day bars, so all of the first and the last day.
+        w.show((day - 5) * 24.0 + 3.4, 96.0)
+        assertEquals(Step.Day, w.step)
+        assertEquals((day - 5) * 24 to day * 24, w.zoomedTo())
+        // A day from 6:30: hour bars.
+        w.show((day - 2) * 24.0 + 6.5, 24.0)
+        assertEquals(Step.Hour, w.step)
+        assertEquals(((day - 2) * 24 + 6) to ((day - 1) * 24 + 7), w.zoomedTo())
+
+        // Week bars: from a Monday to a Monday, but not before the first day.
+        val year = TimeWindow(first = (day - 300) * 24.0, last = (day + 1) * 24.0)
+        year.measured(plotWidthPx = 1000f, minSlotPx = 10f)
+        year.show((day - 200) * 24.0 + 5, 150 * 24.0)
+        assertEquals(Step.Week, year.step)
+        assertEquals(mondayOf(day - 200) * 24 to (mondayOf(day - 50) + 7) * 24, year.zoomedTo())
+        year.show((day - 300) * 24.0, 150 * 24.0)
+        assertEquals((day - 300) * 24, year.zoomedTo()!!.first)
+    }
+
+    @Test
+    fun `kept while the tab is away and brought back, it shows exactly what it did, with the same bars`() {
+        val w = TimeWindow(first = (day - 30) * 24.0, last = (day + 1) * 24.0)
+        w.measured(plotWidthPx = 1000f, minSlotPx = 10f)
+        w.show((day - 4) * 24.0 + 5.5, 71.6) // hour bars: just under the 3 days where they become days
+        val saved = with(TimeWindow.Saver) { object : SaverScope { override fun canBeSaved(value: Any) = true }.save(w) }!!
+        val back = TimeWindow.Saver.restore(saved)!!
+        assertEquals(w.start, back.start, 1e-9)
+        assertEquals(w.span, back.span, 1e-9)
+        assertEquals(Step.Hour, back.step)
+        assertEquals(w.zoomedTo(), back.zoomedTo())
+    }
+
+    @Test
+    fun `zoomed in a hair, with every bar still in view, it shows all of it, and follows a new day`() {
+        val first = (day - 59) * 24.0
+        val last = (day + 1) * 24.0
+        val w = TimeWindow(first, last)
+        w.measured(plotWidthPx = 1000f, minSlotPx = 10f)
+        w.show(first + 5, last - first - 10) // day bars, all 60 in view
+        assertNull(w.zoomedTo())
+        w.setBounds(first, last + 24)
+        assertTrue(w.showsAll)
+        assertNull(w.zoomedTo()) // not zoomed in to the days before the new one
     }
 
     @Test

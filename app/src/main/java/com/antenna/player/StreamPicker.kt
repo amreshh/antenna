@@ -51,14 +51,17 @@ object StreamPicker {
             .setArtist(info.uploaderName)
             .build()
 
-        // Live streams: HLS manifest, normal HTTP works fine
-        if (info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM) {
+        // Live streams, and ones that just ended (their replay still being processed, with
+        // no files of their own yet): HLS manifest, normal HTTP works fine. Its quality adapts
+        // by itself; the player keeps it within the cap (PlayerViewModel).
+        fun hls(): MediaSource {
             require(info.hlsUrl.isNotEmpty()) { "No HLS stream found for this live video" }
             val hlsHttp = DefaultHttpDataSource.Factory().setUserAgent(DESKTOP_USER_AGENT)
             return HlsMediaSource.Factory(hlsHttp).setLoadErrorHandlingPolicy(PatientRetryPolicy()).createMediaSource(
                 MediaItem.Builder().setUri(info.hlsUrl).setMediaMetadata(metadata).build(),
             )
         }
+        if (playsHls(info)) return hls()
 
         val progressive = ProgressiveMediaSource.Factory(YoutubeDataSource.Factory(http))
             .setLoadErrorHandlingPolicy(PatientRetryPolicy())
@@ -96,16 +99,32 @@ object StreamPicker {
         val muxed = info.videoStreams
             .filter { it.isPlayable() }
             .maxByOrNull { it.shortSide }
-            ?: error("No playable stream found")
-        return source(muxed)
+        return when {
+            muxed != null -> source(muxed)
+            // No files at all (a stream not processed yet), but a live manifest
+            info.hlsUrl.isNotEmpty() -> hls()
+            else -> error("No playable stream found")
+        }
     }
 
     /**
+     * Played from its HLS manifest: a live stream, or one that ended lately and is still
+     * being processed (its streams come in pieces then, which [isPlayable] leaves out).
+     */
+    private fun playsHls(info: StreamInfo): Boolean =
+        info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM ||
+            (info.streamType == StreamType.POST_LIVE_STREAM && info.hlsUrl.isNotEmpty())
+
+    /** A live stream: no end, no length to speak of (Media3 reports the window it can go back in). */
+    fun isLive(info: StreamInfo): Boolean =
+        info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM
+
+    /**
      * The qualities the quality menu offers, best first: those this device's decoders say they
-     * can play. Empty for live streams, whose quality adapts by itself.
+     * can play. Empty for live streams (and ones that just ended), whose quality adapts by itself.
      */
     fun qualities(context: Context, info: StreamInfo): List<Int> {
-        if (info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM) return emptyList()
+        if (playsHls(info)) return emptyList()
         return menuQualities(
             separate = info.videoOnlyStreams.filter { it.isPlayable() }.map { it.shortSide to decodingOf(context, it) },
             muxed = info.videoStreams.filter { it.isPlayable() }.map { it.shortSide },

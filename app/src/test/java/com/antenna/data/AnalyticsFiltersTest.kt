@@ -10,6 +10,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 /**
@@ -184,5 +186,116 @@ class AnalyticsFiltersTest {
     fun `a channel's link comes back out of its key, unless it's known only by name`() {
         assertEquals(channelUrl("a"), channelUrlOfKey(watched(video(1, channel = "a")).channelKey()))
         assertNull(channelUrlOfKey(watched(video(2, channel = "old", withChannelUrl = false)).channelKey()))
+    }
+
+    // --- Zoomed in the watch time chart ----------------------------------------------
+
+    /** The hour index [at] is in, in UTC. */
+    private fun hourOf(at: Long): Long = Instant.ofEpochMilli(at).atZone(utc).let { hourIndex(it.toLocalDate().toEpochDay(), it.hour) }
+
+    @Test
+    fun `zoomed in, every card but the chart has only the videos watched in the hours shown`() {
+        val now = hourOf(NOW)
+        val a = analytics(
+            listOf(watched(video(1)), watched(video(2), daysAgo = 1.0), watched(video(3), daysAgo = 3.0), watched(video(4), daysAgo = 10.0)),
+            emptyList(), NOW, utc,
+            spans = listOf(
+                WatchSpan(TestData.id(1), channelUrl("chan1"), NOW - 60_000, 0, 60_000, OpenSource.ForYou),
+                WatchSpan(TestData.id(2), channelUrl("chan2"), NOW - 86_400_000L, 0, 60_000, OpenSource.ForYou),
+            ),
+            range = StatsRange.Week,
+            hours = now - 30 until now - 10, // around yesterday's video, not today's
+        )
+        assertEquals(3, a.all.videos)
+        assertEquals(1, a.shown.videos)
+        assertEquals(1, a.forCard(Kind.Channel).videos)
+        assertEquals(3, a.forCard(Kind.Day).videos) // the chart: all of the range, to scroll through
+        assertEquals(1, a.sittings?.sittings) // yesterday's, not today's
+        assertNull(a.previous) // no "vs the 7 days before" for a stretch of hours (video 4 is in those days)
+    }
+
+    @Test
+    fun `zoomed in with a pick, both narrow the numbers`() {
+        val now = hourOf(NOW)
+        val a = analytics(
+            listOf(watched(video(1, channel = "a")), watched(video(2, channel = "b")), watched(video(3, channel = "a"), daysAgo = 2.0)),
+            listOf(channel("a")), NOW, utc,
+            hours = now - 2 until now + 1,
+        )
+        assertEquals(1, a.shown.videos)
+        assertEquals(2, a.forCard(Kind.Channel).videos) // its own pick left out: both of today's
+        assertEquals(2, a.forCard(Kind.Day).videos) // the zoom left out: channel a's two
+    }
+
+    @Test
+    fun `zoomed in, its first hour is in it and the hour after its last isn't`() {
+        val now = hourOf(NOW)
+        val a = analytics(
+            listOf(watched(video(1)), watched(video(2), daysAgo = 1.0 / 24), watched(video(3), daysAgo = 2.0 / 24)),
+            emptyList(), NOW, utc,
+            hours = now - 1 until now,
+        )
+        assertEquals(1, a.shown.videos) // video 2, an hour ago; not video 1 (now) or 3 (two hours ago)
+        assertEquals(now - 1 until now, a.hours)
+    }
+
+    @Test
+    fun `a day picked in the chart is shown whole, wherever the chart is moved to`() {
+        val now = hourOf(NOW)
+        val yesterday = Math.floorDiv(now, 24L) - 1
+        val a = analytics(
+            listOf(watched(video(1)), watched(video(2), daysAgo = 1.0), watched(video(3), daysAgo = 1.1)),
+            listOf(StatsFilter(Kind.Day, yesterday.toString(), "yesterday")), NOW, utc,
+            hours = now - 3 until now + 1, // the chart moved on to today
+        )
+        assertNull(a.hours)
+        assertEquals(2, a.shown.videos) // yesterday's two, not none
+    }
+
+    @Test
+    fun `zoomed in with a pick, sittings have what the picked videos played in the stretch, and the days in a row with them`() {
+        val now = hourOf(NOW)
+        fun play(n: Int, channel: String, at: Long) = WatchSpan(TestData.id(n), channelUrl(channel), at, 0, 60_000, OpenSource.ForYou)
+        val a = analytics(
+            listOf(watched(video(1, channel = "a")), watched(video(2, channel = "b"), daysAgo = 1.0)),
+            listOf(channel("a")), NOW, utc,
+            spans = listOf(
+                play(1, "a", NOW - 2 * TestData.DAY_MS),
+                play(1, "a", NOW - TestData.DAY_MS), // in the stretch, though video 1 was last watched today
+                play(1, "a", NOW - 60_000),
+                play(2, "b", NOW - TestData.DAY_MS + 60_000), // in the stretch, but not picked
+            ),
+            hours = now - 26 until now - 20, // around yesterday's plays
+        )
+        assertEquals(0, a.shown.videos)
+        assertEquals(1, a.sittings?.sittings)
+        assertEquals(60_000L, a.sittings?.playedMs)
+        assertEquals(3, a.sittings?.currentStreak) // the days with video 1, not cut by the zoom
+    }
+
+    @Test
+    fun `when a range starts and a zoom's hours start, also on the days the clocks change`() {
+        val amsterdam = ZoneId.of("Europe/Amsterdam")
+        val spring = LocalDate.of(2026, 3, 29).toEpochDay() // 2:00 is skipped
+        assertEquals(60 * 60_000L, hourStartMs(hourIndex(spring, 3), amsterdam) - hourStartMs(hourIndex(spring, 1), amsterdam))
+        val autumn = LocalDate.of(2026, 10, 25).toEpochDay() // 2:00 to 3:00 comes twice
+        assertEquals(2 * 60 * 60_000L, hourStartMs(hourIndex(autumn, 3), amsterdam) - hourStartMs(hourIndex(autumn, 2), amsterdam))
+        val a = analytics(listOf(watched(video(1), daysAgo = 6.0), watched(video(2), daysAgo = 7.0)), emptyList(), NOW, utc, range = StatsRange.Week)
+        assertEquals(hourStartMs(hourIndex(Math.floorDiv(hourOf(NOW), 24L) - 6, 0), utc), a.since)
+        assertEquals(NOW, a.now)
+        assertEquals(1, a.all.videos)
+    }
+
+    @Test
+    fun `a day picked in the chart counts that day's sittings, as zooming in to it does`() {
+        val now = hourOf(NOW)
+        val yesterday = Math.floorDiv(now, 24L) - 1
+        fun play(n: Int, at: Long) = WatchSpan(TestData.id(n), channelUrl("chan$n"), at, 0, 60_000, OpenSource.ForYou)
+        val history = listOf(watched(video(1)), watched(video(2), daysAgo = 2.0))
+        val spans = listOf(play(1, NOW - TestData.DAY_MS), play(1, NOW - 60_000), play(2, NOW - 2 * TestData.DAY_MS))
+        val picked = analytics(history, listOf(StatsFilter(Kind.Day, yesterday.toString(), "yesterday")), NOW, utc, spans = spans)
+        val zoomed = analytics(history, emptyList(), NOW, utc, spans = spans, hours = yesterday * 24 until yesterday * 24 + 24)
+        assertEquals(1, picked.sittings?.sittings) // video 1's play yesterday, though it was last watched today
+        assertEquals(zoomed.sittings, picked.sittings)
     }
 }

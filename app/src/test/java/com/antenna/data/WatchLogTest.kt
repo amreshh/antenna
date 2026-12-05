@@ -75,6 +75,16 @@ class WatchLogTest {
     }
 
     @Test
+    fun `sittings from one time to another, the days in a row over everything`() {
+        val start = NOW - 3 * DAY_MS
+        val spans = listOf(span(1, start), span(2, start + DAY_MS), span(3, start + 2 * DAY_MS), span(4, NOW - 60 * minute))
+        val s = sittingStats(spans, NOW, utc, since = start + DAY_MS, until = start + 2 * DAY_MS)!!
+        assertEquals(1, s.sittings) // the second day's: the third starts as the stretch ends
+        assertEquals(10 * minute, s.playedMs)
+        assertEquals(4, s.currentStreak)
+    }
+
+    @Test
     fun `nothing recorded, no numbers`() {
         assertNull(sittingStats(emptyList(), NOW, utc))
     }

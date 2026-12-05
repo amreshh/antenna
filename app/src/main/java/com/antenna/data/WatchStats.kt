@@ -2,6 +2,9 @@ package com.antenna.data
 
 import com.antenna.data.StatsFilter.Kind
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 
 /** Time spent on one of YouTube's categories, for the Analytics tab. */
@@ -171,6 +174,11 @@ data class StatsFilter(val kind: Kind, val key: String, val label: String) {
  */
 fun hourIndex(epochDay: Long, hour: Int): Long = epochDay * 24 + hour
 
+/** When the hour at [index] ([hourIndex]) starts, in [zone]. */
+fun hourStartMs(index: Long, zone: ZoneId = ZoneId.systemDefault()): Long =
+    LocalDateTime.of(LocalDate.ofEpochDay(Math.floorDiv(index, 24L)), LocalTime.of(Math.floorMod(index, 24L).toInt(), 0))
+        .atZone(zone).toInstant().toEpochMilli()
+
 /**
  * The card a pick is made in. The watch time chart picks a day, or an hour of a day, so its
  * day and hour are one card's picks: it leaves out both.
@@ -181,20 +189,28 @@ private val Kind.card: Kind get() = if (this == Kind.Hour) Kind.Day else this
  * The Analytics tab's numbers for the videos last watched in [range], with [filters] picked,
  * one of each [Kind] at most. The tiles show [shown], the videos matching every filter. Each
  * card shows [forCard]: the videos matching every filter but its own, so it still lists what
- * else could be picked in it, with its pick marked.
+ * else could be picked in it, with its pick marked. With [hours] (the stretch the watch time
+ * chart is zoomed to), only the videos last watched in it, except in the chart itself, which
+ * goes on showing the whole range to scroll through. A day picked in the chart is narrower
+ * still: it's shown whole, wherever the chart is moved to ([hours] is null then).
  */
 class Analytics internal constructor(
     val range: StatsRange,
     val filters: List<StatsFilter>,
+    /** The hours the chart is zoomed to (hour indexes), or null for the whole [range] (or a day picked in it). */
+    val hours: LongRange?,
+    /** When this was worked out, and when the [range] starts (null: all time). */
+    val now: Long,
+    val since: Long?,
     /** The whole [range]. */
     val all: WatchStats,
     val shown: WatchStats,
     private val cards: Map<Kind, WatchStats>,
-    /** From the watch log: how you sit down to watch, with the videos shown; null before anything's recorded. */
+    /** From the watch log: how you sit down to watch, in the time shown and with the videos picked; null before anything's recorded. */
     val sittings: SittingStats?,
     /** Subscriptions you haven't watched in a while ([unwatchedSubscriptions]); null when it's too early to tell. */
     val unwatchedSubscriptions: List<Channel>?,
-    /** The days before the [range], as many again, with the picks: null for all time, or when the history doesn't go back that far. */
+    /** The days before the [range], as many again, with the picks: null for all time, zoomed in, or when the history doesn't go back that far. */
     val previous: Share?,
     /** When the first video in the [range] was watched; null for none. */
     val firstWatched: Long?,
@@ -215,30 +231,50 @@ fun analytics(
     subscriptions: List<Channel> = emptyList(),
     spans: List<WatchSpan> = emptyList(),
     range: StatsRange = StatsRange.All,
+    hours: LongRange? = null,
 ): Analytics {
     val subscribed = subscriptions.mapTo(HashSet()) { it.url }
     val spansOf = spans.groupBy { it.videoId }
     val since = range.days?.let { startOfDay(now, zone, daysBack = it - 1L) }
     val facts = history.filter { since == null || it.lastWatchedAt >= since }.map { e -> Facts(e, zone, subscribed, spansOf) }
     val tests = filters.map { it to it.test() }
-    /** The videos matching every filter but those picked in [card]. */
-    fun matching(card: Kind?) = facts.filter { f -> tests.all { (filter, test) -> filter.kind.card == card || test(f) } }
+    // A day picked in the chart is shown whole, even with the chart moved away from it.
+    val zoom = hours?.takeIf { filters.none { it.kind == Kind.Day } }
+    /** The videos matching every filter but those picked in [card]; in the hours zoomed to, but in the chart's own. */
+    fun matching(card: Kind?) = facts.filter { f ->
+        (zoom == null || card == Kind.Day || hourIndex(f.day, f.hour) in zoom) &&
+            tests.all { (filter, test) -> filter.kind.card == card || test(f) }
+    }
     val all = statsOf(facts, subscribed)
-    val shownFacts = if (filters.isEmpty()) facts else matching(card = null)
-    val shown = if (filters.isEmpty()) all else statsOf(shownFacts, subscribed)
-    val cards = filters.groupBy { it.kind.card }.mapValues { (card, _) -> statsOf(matching(card), subscribed) }
-    // The sittings of the videos shown, in the range: everything recorded, when nothing's picked.
-    val shownIds = shownFacts.mapNotNullTo(HashSet()) { it.id }
-    val sittings = sittingStats(if (filters.isEmpty()) spans else spans.filter { it.videoId in shownIds }, now, zone, since = since)
+    val narrowed = filters.isNotEmpty() || zoom != null
+    val shownFacts = if (narrowed) matching(card = null) else facts
+    val shown = if (narrowed) statsOf(shownFacts, subscribed) else all
+    val cards = (filters.map { it.kind.card } + listOfNotNull(Kind.Day.takeIf { zoom != null })).toSet()
+        .associateWith { card -> statsOf(matching(card), subscribed) }
+    // The sittings in the range, in the hours zoomed to, or on the day (or in the hour of a
+    // day) picked in the chart: everything played then, or, with other picks, what the videos
+    // picked played then. A play counts by when it was, not by when its video was last
+    // watched, so those are the videos matching the other picks anywhere in the range; the
+    // days in a row, with them, aren't cut by the time.
+    val day = filters.firstOrNull { it.kind == Kind.Day }?.key?.toLongOrNull()
+    val hourOfDay = filters.firstOrNull { it.kind == Kind.Hour }?.key?.toIntOrNull()?.takeIf { day != null && it in 0..23 }
+    val stretch = zoom ?: day?.let { d -> if (hourOfDay != null) hourIndex(d, hourOfDay).let { it..it } else d * 24 until d * 24 + 24 }
+    val idTests = tests.filterNot { (filter, _) -> filter.kind == Kind.Day || (filter.kind == Kind.Hour && hourOfDay != null) }
+    val picked = if (idTests.isEmpty()) null else facts.filter { f -> idTests.all { (_, test) -> test(f) } }.mapNotNullTo(HashSet()) { it.id }
+    val sittings = sittingStats(
+        picked?.let { ids -> spans.filter { it.videoId in ids } } ?: spans, now, zone,
+        since = stretch?.let { maxOf(hourStartMs(it.first, zone), since ?: Long.MIN_VALUE) } ?: since,
+        until = stretch?.let { hourStartMs(it.last + 1, zone) },
+    )
     // The days before, as many again: only when the history goes back that far.
-    val previous = range.days?.takeIf { history.any { it.lastWatchedAt < since!! } }?.let { days ->
+    val previous = range.days?.takeIf { zoom == null && history.any { it.lastWatchedAt < since!! } }?.let { days ->
         val from = startOfDay(now, zone, daysBack = 2L * days - 1)
         val before = history.filter { it.lastWatchedAt in from until since!! }.map { e -> Facts(e, zone, subscribed, spansOf) }
             .filter { f -> tests.all { (_, test) -> test(f) } }
         Share(before.sumOf { it.watchedMs }, before.size)
     }
     return Analytics(
-        range, filters, all, shown, cards, sittings,
+        range, filters, zoom, now, since, all, shown, cards, sittings,
         unwatchedSubscriptions(subscriptions, history, spans, now),
         previous = previous,
         firstWatched = facts.minOfOrNull { it.entry.lastWatchedAt },

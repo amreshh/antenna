@@ -62,7 +62,7 @@
 - **The player:** title, channel with Subscribe and Watch later icons next to it (filled in with
   the theme's colour once you're subscribed, or the video's saved), and the description (views, date,
   tap for the full text). Timestamps in the description jump to that point, links to other
-  videos open in Antenna, and other links in your browser. On phones the video goes
+  videos open in Antenna (at the link's time, if it has one), and other links in your browser. On phones the video goes
   fullscreen when you turn sideways. On tablets the video, with rounded corners, and its
   details sit next to Up next, and fullscreen is a button on the player, like YouTube. A video never plays the
   next one on its own, and it pauses for calls and when you unplug your headphones. While the
@@ -134,7 +134,8 @@
 - **Watch later:** save any video from its ⋮ menu, or with the bookmark next to Subscribe on the one you're
   watching. The Watch later tab lists them, newest first; Remove watched clears the ones
   you've finished.
-- Share a YouTube link to Antenna, or open youtube.com / youtu.be video links with it, to play it.
+- Share a YouTube link to Antenna, or open youtube.com / youtu.be video links with it, to play it
+  (from the time in the link, if it has one: `t=754`, `t=1h2m3s`).
 - **Nothing leaves the phone:** history and subscriptions aren't included in Google Drive
   backups (moving to a new phone with Android's device-to-device transfer still brings them).
 
@@ -156,20 +157,25 @@
   dot, like YouTube's, marks a channel with an upload from the last week that wasn't there yet
   when you last opened it in that list. In the New activity order the channels with a dot come
   first; the one you open stays where it is until you pick another, then goes down with the ones
-  you've seen. Import your existing YouTube
+  you've seen. Among those, and in each category of the Category order, the channels you've
+  watched the most videos of come first. Above a picked channel's videos are its picture and
+  name (tap them for its page) and Subscribed, whose menu unsubscribes. Unsubscribing asks first,
+  wherever it's a tap away. Import your existing YouTube
   subscriptions from Google Takeout ([below](#importing-your-youtube-subscriptions)), and export
   them as the same kind of file.
 - **Subscriptions cleanup** (Subscriptions → ✏️ → ⋮ → Clean up): checks every channel, then
   lists the ones that don't exist anymore and the ones with no upload in a period you choose (3
   months to 5 years), each with its reason, before removing anything. Untick a channel to keep
-  it; channels that couldn't be checked are always kept.
+  it; channels that couldn't be checked are always kept. Once YouTube starts limiting requests,
+  the rest aren't asked (they count as not checked).
 - **Analytics** tab: what your watch history says, worked out on the phone. A range at the top
   (7 days, 30 days or all time) that every card follows, with what it covers; tiles for watch
   time, videos, channels and your day streak (with the change on the days before, once the
   history goes back that far); then the cards in sections. **Your viewing**: watch time in one
   chart, by day from the first day watched in the range, with each day's time on its bar, the
   busiest day, the daily average and the hour you usually watch; pinch to zoom in to the hours
-  of a few days or out to weeks, and drag to go back. Then sittings (how often you sit down to
+  of a few days or out to weeks, and drag to go back. Every other card follows the stretch the
+  chart shows, and Show all goes back to the whole range. Then sittings (how often you sit down to
   watch, videos per sitting, what was actually played), how much you finish (one bar for the
   whole), video length and how new videos were when you watched them. **What you watch**: top
   channels and YouTube's categories (the top ones, See all for the rest), and what you hid

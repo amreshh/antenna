@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.text.TextAutoSize
 import android.content.Intent
+import androidx.core.net.toUri
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
@@ -109,6 +110,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -176,7 +179,21 @@ class MainActivity : ComponentActivity() {
                         // bottom (opened from search, the feed or the player); here so the player
                         // can open one too.
                         var channel by rememberSaveable(stateSaver = ChannelSaver) { mutableStateOf<Channel?>(null) }
-                        MainScreen(onOpenVideo = player::open, channel = channel, onChannelChange = { channel = it })
+                        // Under the full-size player, a keyboard's Tab and arrows don't go to the
+                        // tabs and lists it covers (Enter would act on them unseen), and what had
+                        // the focus there lets go of it.
+                        val covered = open && player.expanded
+                        var focusUnder by remember { mutableStateOf(false) }
+                        val focusManager = LocalFocusManager.current
+                        LaunchedEffect(covered) { if (covered && focusUnder) focusManager.clearFocus() }
+                        Box(
+                            Modifier
+                                .focusProperties { onEnter = { if (covered) cancelFocusChange() } }
+                                .onFocusChanged { focusUnder = it.hasFocus }
+                                .focusGroup(),
+                        ) {
+                            MainScreen(onOpenVideo = player::open, channel = channel, onChannelChange = { channel = it })
+                        }
                         if (open) {
                             PlayerSheet(
                                 vm = player,
@@ -221,21 +238,24 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Plays the video in a link from another app. Other apps can send anything, so only the
-     * video id is taken from it, and the link is rebuilt from that. With [fromAnotherVideo],
-     * Back returns to the video that was playing.
+     * Plays the video in a link from another app, from where the link says (t=754,
+     * t=1h2m3s) if it does. Other apps can send anything, so only the video id and the time
+     * are taken from it, and the link is rebuilt from the id. With [fromAnotherVideo], Back
+     * returns to the video that was playing.
      */
     private fun openLink(intent: Intent, fromAnotherVideo: Boolean) {
         val link = when (intent.action) {
             Intent.ACTION_VIEW -> intent.dataString
-            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { YOUTUBE_URL.find(it)?.value }
+            // Text shared from another app, styled text too: the first YouTube link in it.
+            Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let { YOUTUBE_URL.find(it)?.value }
             else -> return // opened from the launcher
         }
         val url = link?.let(::videoIdOf)?.let(::watchUrl)
+        val startMs = link?.let { startSeconds(it.toUri()) }?.times(1000)
         when {
             url == null -> Toast.makeText(this, "Not a YouTube video link", Toast.LENGTH_SHORT).show()
-            fromAnotherVideo -> player.openLink(url, OpenSource.Link)
-            else -> player.open(url, OpenSource.Link)
+            fromAnotherVideo -> player.openLink(url, OpenSource.Link, startMs = startMs)
+            else -> player.open(url, OpenSource.Link, startMs = startMs)
         }
     }
 
@@ -572,14 +592,15 @@ private val SearchFieldHeight = 40.dp
 /**
  * The search box, in the top bar while searching: a pill as wide as the window, like YouTube's,
  * with ✕ inside it to clear what's typed. It takes the focus (and brings up the keyboard) when
- * there are no results yet.
+ * there are no results yet, nor any coming.
  */
 @Composable
 private fun SearchField(vm: SearchViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) { if (state.items.isEmpty()) focusRequester.requestFocus() }
+    // Not while a search loads: one restored after Android closed the app, say.
+    LaunchedEffect(Unit) { if (state.items.isEmpty() && !state.loading) focusRequester.requestFocus() }
     val colors = MaterialTheme.colorScheme
     val textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface)
 
@@ -673,16 +694,17 @@ private fun SearchResults(
 
         VideoGrid(Modifier.fillMaxSize(), preloadFrom = OpenSource.Search, videos = state.items) { wide ->
             videoItems(state.items, wide, onClick = { onOpenVideo(it, positionOf(state.items, it)) }, onChannelClick = onOpenChannel)
-            if (state.loading || state.canLoadMore) {
-                fullWidthItem {
-                    if (state.canLoadMore && !state.loading) {
-                        // reached the bottom: fetch the next page
-                        LaunchedEffect(state.items.size) { vm.loadMore() }
-                    }
-                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+            if (state.items.isEmpty()) {
+                if (state.loading) {
+                    fullWidthItem {
+                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
                     }
                 }
+            } else if (state.loading || state.canLoadMore) {
+                // At the bottom: the next page, or why it didn't load, with Try again.
+                loadMoreItem(state.loading, state.moreError, loaded = state.items.size, onLoadMore = vm::loadMore, inset = if (wide) 0.dp else 16.dp)
             }
         }
     }

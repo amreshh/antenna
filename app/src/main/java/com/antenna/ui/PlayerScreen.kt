@@ -342,6 +342,9 @@ internal fun PlayerSheet(
                             PlayerView(ctx).apply {
                                 this.player = player
                                 setBackgroundColor(android.graphics.Color.BLACK)
+                                // A spinner while it waits for more of the video (after a seek, a
+                                // skipped segment, a slow connection) instead of a frozen picture.
+                                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                                 setControllerVisibilityListener(
                                     PlayerView.ControllerVisibilityListener { controlsVisible = it == View.VISIBLE },
                                 )
@@ -991,7 +994,9 @@ private fun VideoDetails(
         // Subscribe, then Watch later next to it: icons, in the theme's colour once they're on.
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.channel != null) {
-                ToggleIcon(isSubscribed, onToggleSubscribe, if (isSubscribed) SubscribedIcon else SubscribeIcon, "Subscribe")
+                var confirm by remember { mutableStateOf(false) }
+                ToggleIcon(isSubscribed, { if (isSubscribed) confirm = true else onToggleSubscribe() }, if (isSubscribed) SubscribedIcon else SubscribeIcon, "Subscribe")
+                if (confirm && isSubscribed) ConfirmUnsubscribe(state.channel.name, onConfirm = onToggleSubscribe, onDismiss = { confirm = false })
             }
             ToggleIcon(savedForLater, onToggleWatchLater, if (savedForLater) BookmarkIcon else BookmarkBorderIcon, "Watch later")
         }
@@ -1072,7 +1077,7 @@ private val SubscribeIcon: ImageVector by lazy {
     }
 }
 
-private val SubscribedIcon: ImageVector by lazy {
+internal val SubscribedIcon: ImageVector by lazy {
     materialIcon(name = "Filled.HowToReg") {
         addPath(
             addPathNodes(

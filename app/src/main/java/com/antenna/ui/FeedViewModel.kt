@@ -128,6 +128,13 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Videos whose length was looked for, found or not, by id (lengthWanted). */
     private val lengthsLookedFor = HashSet<String>()
+
+    // Filling in avatars (fillAvatars): the run, whether another is wanted after it, the
+    // channels looked up already, and whether YouTube is limiting requests.
+    private var avatarsJob: Job? = null
+    private var avatarsAgain = false
+    private val avatarsTried = HashSet<String>()
+    private var avatarsLimited = false
     private val lengthsGate = Semaphore(LENGTH_REQUESTS)
 
     private val _channelVideos = MutableStateFlow<Map<String, ChannelVideos>>(emptyMap())
@@ -155,10 +162,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                 refresh()
             }
             // Once the feed has loaded (not to slow it down), the avatars imported channels lack.
-            launch {
-                job?.join()
-                fillMissingAvatars()
-            }
+            fillAvatars()
             // Keep the feed in sync when you subscribe/unsubscribe anywhere in the app.
             store.channels.collect { sync(it) }
         }
@@ -201,7 +205,8 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
      * Loads a page of [channelUrl]'s Videos tab, [page] or (null) the first, into
      * [channelVideos]. The first page's lengths fill in the channel's videos in the feed, and
      * are saved with it; found or not, those videos' lengths aren't looked for again (until the
-     * app starts again). [gated]: one of the lengths fetched [LENGTH_REQUESTS] at a time.
+     * app starts again), unless the connection failed. [gated]: one of the lengths fetched
+     * [LENGTH_REQUESTS] at a time.
      */
     private fun loadVideos(channelUrl: String, page: Page?, gated: Boolean = false) {
         val channel = store.channels.value.firstOrNull { it.url == channelUrl } ?: return
@@ -216,20 +221,23 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(items = it.items.withLengths(found)) }
                     save(after = LENGTHS_SAVE_DELAY_MS)
                 }
+                if (page == null) lookedFor(channelUrl)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (e is ReCaptchaException) lengthsLimited = true
-                Log.i("Feed", "Videos of ${channel.name} didn't load", e)
+                Log.d("Feed", "Videos of ${channel.name} didn't load", e)
                 // Said only when they were asked for: lengths looked for unseen are tried again on scrolling there.
                 updateVideos(channelUrl) { it.copy(loading = false, error = e.readable().takeUnless { gated }) }
-            } finally {
-                if (page == null) {
-                    _state.value.items.forEach { v -> if (v.channelUrl == channelUrl) videoIdOf(v.url)?.let(lengthsLookedFor::add) }
-                }
+                // Not when the connection failed: then they're looked for again once it's back.
+                if (page == null && !e.isConnectionProblem()) lookedFor(channelUrl)
             }
         }
     }
+
+    /** The lengths of [channelUrl]'s videos in the feed have been looked for: not again (until the app starts again). */
+    private fun lookedFor(channelUrl: String) =
+        _state.value.items.forEach { v -> if (v.channelUrl == channelUrl) videoIdOf(v.url)?.let(lengthsLookedFor::add) }
 
     private fun updateVideos(channelUrl: String, change: (ChannelVideos) -> ChannelVideos) =
         _channelVideos.update { it + (channelUrl to change(it[channelUrl] ?: ChannelVideos())) }
@@ -253,8 +261,9 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     fun importTakeout(uri: Uri, onResult: (String) -> Unit) {
         viewModelScope.launch {
             val message = try {
-                val csv = withContext(Dispatchers.IO) { readText(uri) }
-                val added = store.addAll(parseTakeoutCsv(csv))
+                // Read and parsed off the main thread: the file can be up to 5 MB.
+                val channels = withContext(Dispatchers.IO) { parseTakeoutCsv(readText(uri)) }
+                val added = store.addAll(channels)
                 if (added == 0) "No new channels found in that file" else "Imported $added channels"
             } catch (e: CancellationException) {
                 throw e
@@ -274,7 +283,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val message = try {
                 withContext(Dispatchers.IO) {
-                    val out = getApplication<Application>().contentResolver.openOutputStream(uri, "w")
+                    val out = getApplication<Application>().contentResolver.openOutputStream(uri, "wt") // "w" may leave a longer file's end
                         ?: throw IOException("it couldn't be opened")
                     out.use { it.write(exportTakeoutCsv(channels).toByteArray()) }
                 }
@@ -317,16 +326,38 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         }
         val added = list.filter { it.url !in loaded }
         if (added.isNotEmpty()) fetch(added, replace = false)
+        // Imported, or subscribed to from a page without one: their pictures.
+        if (added.any { it.avatarUrl == null }) fillAvatars()
+    }
+
+    /**
+     * Fills in the avatars channels lack ([fillMissingAvatars]) once the feed has loaded, one
+     * run at a time: channels added during a run get theirs in another one after it.
+     */
+    private fun fillAvatars() {
+        if (avatarsJob?.isActive == true) {
+            avatarsAgain = true
+            return
+        }
+        avatarsJob = viewModelScope.launch {
+            do {
+                job?.join()
+                avatarsAgain = false
+                fillMissingAvatars()
+            } while (avatarsAgain && !avatarsLimited)
+        }
     }
 
     /**
      * Channels imported from Google Takeout have no avatar (its file has only their ids and
      * names): fetches each one's, [AVATAR_REQUESTS] at a time, saving them as they come in so
-     * the icons fill in. Once saved, an avatar isn't fetched again. A channel that's gone is
-     * skipped; YouTube limiting requests stops it until the app starts again.
+     * the icons fill in. Once saved, an avatar isn't fetched again, and one that couldn't be
+     * found isn't looked for again until the app starts again (a channel that's gone, say).
+     * YouTube limiting requests stops it until then too.
      */
     private suspend fun fillMissingAvatars() {
-        val missing = store.channels.value.filter { it.avatarUrl == null }
+        if (avatarsLimited) return
+        val missing = store.channels.value.filter { it.avatarUrl == null && avatarsTried.add(it.url) }
         if (missing.isEmpty()) return
         val gate = Semaphore(AVATAR_REQUESTS)
         val found = HashMap<String, String>() // guarded by itself
@@ -346,6 +377,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                             throw e
                         } catch (_: ReCaptchaException) {
                             limited.set(true)
+                            avatarsLimited = true
                             null
                         } catch (_: Exception) {
                             null // gone, or unreadable
@@ -375,18 +407,26 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                 val result = FeedRepository.fetch(channels, skipPageFor = skip) { done, total ->
                     _state.update { it.copy(progress = done to total) }
                 }
-                // Remember channels that failed for a day (keeping when they first did); forget
-                // the ones that work again.
+                // Not one loaded, for a reason that passes (offline, YouTube limiting requests):
+                // the feed stays as it was, still as old as it was, and nothing counts as gone.
+                fun passing(e: Throwable) = e.isConnectionProblem() || e.isLimited()
+                if (result.failedUrls.size == channels.size && result.errors.values.all(::passing)) {
+                    _state.update { it.copy(refreshing = false, progress = null, error = result.errors.values.firstOrNull()?.readable()) }
+                    return@launch
+                }
+                // Remember channels that failed for a day (keeping when they first did), not for
+                // a reason that passes; forget the ones that work again.
                 failures.edit {
-                    result.failedUrls.forEach { if (it !in skip) putLong(it, now) }
+                    result.errors.forEach { (url, e) -> if (url !in skip && !passing(e)) putLong(url, now) }
                     channels.forEach { if (it.url !in result.failedUrls) remove(it.url) }
                 }
                 val urls = channels.map { it.url }.toSet()
                 loaded = if (replace) urls else loaded + urls
                 _state.update { s ->
-                    // The feed has no lengths: keep the ones found for its videos before.
+                    // The feed has no lengths: keep the ones found for its videos before. A
+                    // channel that failed keeps the videos it had.
                     val fresh = result.items.withLengths(s.items.lengths())
-                    val merged = if (replace) fresh
+                    val merged = if (replace) (fresh + s.items.filter { it.channelUrl in result.failedUrls }).distinctBy { it.url }.sortedByDescending { it.uploadedAtMs }
                     else (s.items + fresh).distinctBy { it.url }.sortedByDescending { it.uploadedAtMs }
                     s.copy(
                         items = merged,

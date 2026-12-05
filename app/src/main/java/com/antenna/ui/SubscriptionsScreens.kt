@@ -3,6 +3,7 @@ package com.antenna.ui
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.antenna.data.OpenSource
@@ -49,6 +50,8 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,6 +64,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -88,11 +92,17 @@ import com.antenna.data.videoIdOf
 
 /** How the channel list next to the feed is ordered. */
 private enum class ChannelSort(val label: String) {
-    /** Channels with uploads you haven't seen first, then the rest; newest upload first, like YouTube's "New activity". */
+    /**
+     * Channels with uploads you haven't seen first, then the rest, like YouTube's "New
+     * activity"; in each, the ones you watch most first, then newest upload first.
+     */
     NewActivity("New activity"),
     Alphabetical("A–Z"),
 
-    /** Grouped by YouTube's categories, like the Analytics card (ChannelTopics guesses them), the biggest group first. */
+    /**
+     * Grouped by YouTube's categories, like the Analytics card (ChannelTopics guesses them),
+     * the biggest group first; in each, the channels you watch most first.
+     */
     Categories("Categories"),
 }
 
@@ -120,11 +130,20 @@ fun FeedTab(
     val watched by remember(history) {
         history.entries.map { entries -> entries.filterValues { it.isWatched }.keys }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = emptySet())
+    // How many of each channel's videos are in your history, by its url: the ones you watch most
+    // go first in the list. Counted when the tab opens (once the history has loaded), so the
+    // list is in that order from the start and doesn't move under your finger as you watch.
+    val historyLoaded by history.loaded.collectAsStateWithLifecycle()
+    val watchedPerChannel = remember(history, historyLoaded) {
+        history.entries.value.values.mapNotNull { it.video.channelUrl }.groupingBy { it }.eachCount()
+    }
     var sort by rememberSaveable { mutableStateOf(ChannelSort.NewActivity) }
     /** The channel picked in the list (its url), or null for all of them. */
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
-    // One you've unsubscribed from since counts as none.
-    val selected = picked?.takeIf { url -> channels.any { it.url == url } }
+    // The list is only there in a wide window: in a narrow one (split screen), all of them,
+    // with no way to pick another. One you've unsubscribed from since counts as none.
+    val wide = isWideWindow()
+    val selected = picked?.takeIf { url -> wide && channels.any { it.url == url } }
     /** Shorts instead of the other videos (the chips above the feed). */
     var showShorts by rememberSaveable { mutableStateOf(false) }
 
@@ -173,6 +192,11 @@ fun FeedTab(
             onVideoShown = vm::lengthWanted,
             more = more,
             pickedChannel = selected,
+            channel = selected?.let { url -> channels.firstOrNull { it.url == url } },
+            onUnsubscribe = { channel ->
+                onSelect(null)
+                vm.unsubscribe(channel)
+            },
             onLoadMore = { selected?.let(vm::loadMoreVideos) },
             modifier = m,
         )
@@ -187,19 +211,21 @@ fun FeedTab(
         value = if (sort != ChannelSort.Categories) null
         else withContext(Dispatchers.Default) { ChannelTopics.of(channels, state.items, categorized) }
     }
-    /** For the Categories order: (category, its channels A–Z), the biggest group first and Other last. */
-    val groups = remember(topics, channels) {
+    /** For the Categories order: (category, its channels, the ones you watch most first, then A–Z), the biggest group first and Other last. */
+    val groups = remember(topics, channels, watchedPerChannel) {
         topics?.let { t ->
             channels.groupBy { t[it.url] ?: ChannelTopics.OTHER }.entries
                 .sortedWith(compareBy<Map.Entry<String, List<Channel>>> { it.key == ChannelTopics.OTHER }.thenByDescending { it.value.size }.thenBy { it.key })
-                .map { (topic, list) -> topic to list.sortedBy { it.name.lowercase() } }
+                .map { (topic, list) ->
+                    topic to list.sortedWith(compareByDescending<Channel> { watchedPerChannel[it.url] ?: 0 }.thenBy { it.name.lowercase() })
+                }
         }
     }
-    val sortedChannels = remember(channels, state.items, sort, groups, withNew, keptNew) {
+    val sortedChannels = remember(channels, state.items, sort, groups, withNew, keptNew, watchedPerChannel) {
         when (sort) {
             ChannelSort.Categories -> groups?.flatMap { it.second } ?: channels.sortedBy { it.name.lowercase() }
             ChannelSort.Alphabetical -> channels.sortedBy { it.name.lowercase() }
-            ChannelSort.NewActivity -> newActivityOrder(channels, state.items, keptNew?.let { withNew + it } ?: withNew)
+            ChannelSort.NewActivity -> newActivityOrder(channels, state.items, keptNew?.let { withNew + it } ?: withNew, watchedPerChannel)
         }
     }
 
@@ -223,7 +249,7 @@ fun FeedTab(
         return
     }
 
-    if (isWideWindow()) {
+    if (wide) {
         Row(modifier) {
             ChannelList(
                 sortedChannels,
@@ -393,11 +419,15 @@ private fun FeedGrid(
     more: ChannelVideos?,
     /** The channel picked in the list (its url), or null for all of them. */
     pickedChannel: String?,
+    /** The picked channel, for the header above its videos. */
+    channel: Channel?,
+    onUnsubscribe: (Channel) -> Unit,
     onLoadMore: () -> Unit,
     modifier: Modifier,
 ) {
     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onRefresh, modifier = modifier) {
         Column(Modifier.fillMaxSize()) {
+            channel?.let { PickedChannelHeader(it, onOpenChannel, onUnsubscribe, Modifier.padding(horizontal = 16.dp)) }
             // Kept in place above the list, whichever it shows.
             if (shorts.isNotEmpty()) VideosOrShorts(showShorts, onShowShorts, Modifier.padding(horizontal = 16.dp))
             // The status lines in line with the list: phone rows have no room around them,
@@ -425,6 +455,83 @@ private fun FeedGrid(
             }
         }
     }
+}
+
+/**
+ * Above the picked channel's videos, like YouTube's: its picture and name, View channel, and
+ * a Subscribed pill whose menu unsubscribes (after asking).
+ */
+@Composable
+private fun PickedChannelHeader(
+    channel: Channel,
+    onOpenChannel: (Channel) -> Unit,
+    onUnsubscribe: (Channel) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var menu by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    Row(
+        modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { onOpenChannel(channel) },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ChannelAvatar(channel.avatarUrl, Modifier.size(48.dp))
+            Column {
+                Text(channel.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("View channel", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Box {
+            Row(
+                Modifier
+                    .minimumInteractiveComponentSize() // a 48 dp touch target around the pill
+                    .height(36.dp)
+                    .clip(CircleShape)
+                    .background(pageTint(0.18f, 0.06f))
+                    .clickable(onClickLabel = "Show subscription options", role = Role.Button) { menu = true }
+                    .padding(start = 12.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(SubscribedIcon, contentDescription = null, modifier = Modifier.size(20.dp))
+                Text("Subscribed", style = MaterialTheme.typography.labelLarge)
+                Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(20.dp))
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text("Unsubscribe") },
+                    onClick = {
+                        menu = false
+                        confirm = true
+                    },
+                )
+            }
+        }
+    }
+    if (confirm) ConfirmUnsubscribe(channel.name, onConfirm = { onUnsubscribe(channel) }, onDismiss = { confirm = false })
+}
+
+/**
+ * Asks before unsubscribing from [channelName], as YouTube does, wherever it's a tap away: a
+ * mis-tap would drop the channel unseen, and subscribing again counts it as new from then on.
+ */
+@Composable
+internal fun ConfirmUnsubscribe(channelName: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        text = { Text("Unsubscribe from $channelName?") },
+        confirmButton = {
+            TextButton(onClick = {
+                onDismiss()
+                onConfirm()
+            }) { Text("Unsubscribe") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** How the refresh is going, and what went wrong, above the feed; [inset] from the sides. */
@@ -480,6 +587,8 @@ private fun VideosOrShorts(showShorts: Boolean, onShowShorts: (Boolean) -> Unit,
 @Composable
 fun ChannelsScreen(vm: FeedViewModel, onBack: () -> Unit) {
     val channels by vm.channels.collectAsStateWithLifecycle()
+    /** The channel whose trash icon was tapped: asked about before it goes. */
+    var unsubscribing by remember { mutableStateOf<Channel?>(null) }
     val context = LocalContext.current
     val cleanup = viewModel<CleanupViewModel>()
     CleanupDialogs(cleanup)
@@ -569,11 +678,14 @@ fun ChannelsScreen(vm: FeedViewModel, onBack: () -> Unit) {
                         modifier = Modifier.size(40.dp).clip(CircleShape),
                     )
                     Text(channel.name, Modifier.weight(1f))
-                    IconButton(onClick = { vm.unsubscribe(channel) }) {
+                    IconButton(onClick = { unsubscribing = channel }) {
                         Icon(Icons.Default.Delete, contentDescription = "Unsubscribe from ${channel.name}")
                     }
                 }
             }
         }
+    }
+    unsubscribing?.let { channel ->
+        ConfirmUnsubscribe(channel.name, onConfirm = { vm.unsubscribe(channel) }, onDismiss = { unsubscribing = null })
     }
 }

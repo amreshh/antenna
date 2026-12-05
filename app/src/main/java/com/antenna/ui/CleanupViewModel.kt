@@ -33,21 +33,28 @@ class CleanupViewModel(app: Application) : AndroidViewModel(app) {
 
     private var job: Job? = null
 
+    /** Which run is the current one: checks still finishing after Cancel belong to an earlier one. */
+    @Volatile
+    private var run = 0
+
     fun start() {
         if (job?.isActive == true) return
         val channels = store.channels.value
         if (channels.isEmpty()) return
+        val thisRun = ++run
         _state.value = CleanupState.Checking(0, channels.size)
         job = viewModelScope.launch {
             val checks = SubscriptionCleanup.check(channels) { done, total ->
-                // From several threads at once: never let the count go back.
-                _state.update { if (it is CleanupState.Checking && it.done >= done) it else CleanupState.Checking(done, total) }
+                // From several threads at once: never let the count go back, nor bring back a
+                // cancelled run (the checks running then finish after it).
+                _state.update { if (thisRun == run && it is CleanupState.Checking && it.done < done) CleanupState.Checking(done, total) else it }
             }
             _state.value = CleanupState.Checked(channels, checks, System.currentTimeMillis())
         }
     }
 
     fun cancel() {
+        run++
         job?.cancel()
         _state.value = CleanupState.Idle
     }

@@ -53,9 +53,15 @@ class SeenUploads private constructor(context: Context) {
 
 /**
  * The New activity order of the channel list: the channels with an upload you haven't seen
- * ([withNew], their urls) first, then the rest; each newest upload in [feed] first, then A–Z.
+ * ([withNew], their urls) first, then the rest; each the ones you watch most first ([watched]:
+ * videos in your history, by channel url), then newest upload in [feed] first, then A–Z.
  */
-fun newActivityOrder(channels: List<Channel>, feed: List<VideoItem>, withNew: Set<String>): List<Channel> {
+fun newActivityOrder(
+    channels: List<Channel>,
+    feed: List<VideoItem>,
+    withNew: Set<String>,
+    watched: Map<String, Int> = emptyMap(),
+): List<Channel> {
     val newest = HashMap<String, Long>()
     feed.forEach { v ->
         val url = v.channelUrl ?: return@forEach
@@ -63,6 +69,7 @@ fun newActivityOrder(channels: List<Channel>, feed: List<VideoItem>, withNew: Se
     }
     return channels.sortedWith(
         compareByDescending<Channel> { it.url in withNew }
+            .thenByDescending { watched[it.url] ?: 0 }
             .thenByDescending { newest[it.url] ?: 0L }
             .thenBy { it.name.lowercase() },
     )

@@ -1,5 +1,6 @@
 package com.antenna.ui
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.antenna.data.VideoItem
@@ -33,6 +34,8 @@ data class SearchUiState(
     val loading: Boolean = false,
     val error: String? = null,
     val canLoadMore: Boolean = false,
+    /** The next page didn't load: why. The results end with it, and Try again. */
+    val moreError: String? = null,
     /** What YouTube suggests for the query being typed. */
     val suggestions: List<String> = emptyList(),
     /** Whether the search box has the focus: the suggestions show instead of the results. */
@@ -40,9 +43,10 @@ data class SearchUiState(
 )
 
 private const val SUGGEST_DELAY_MS = 150L
+private const val STATE_QUERY = "search_query"
 private const val MAX_SUGGESTIONS = 10
 
-class SearchViewModel : ViewModel() {
+class SearchViewModel(private val saved: SavedStateHandle) : ViewModel() {
 
     private val _state = MutableStateFlow(SearchUiState())
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
@@ -51,6 +55,12 @@ class SearchViewModel : ViewModel() {
     private var nextPage: Page? = null
     private var job: Job? = null
     private var suggestJob: Job? = null
+
+    init {
+        // Back after Android closed the app in the background: the search it showed, again
+        // (the results aren't saved, only what was searched for).
+        saved.get<String>(STATE_QUERY)?.takeIf { it.isNotEmpty() }?.let(::searchFor)
+    }
 
     fun onQueryChange(q: String) {
         _state.update { it.copy(query = q) }
@@ -93,8 +103,9 @@ class SearchViewModel : ViewModel() {
         if (q.isEmpty()) return
         job?.cancel()
         activeQuery = q
+        saved[STATE_QUERY] = q
         nextPage = null
-        _state.update { it.copy(items = emptyList(), loading = true, error = null, canLoadMore = false) }
+        _state.update { it.copy(items = emptyList(), loading = true, error = null, canLoadMore = false, moreError = null) }
         job = viewModelScope.launch {
             try {
                 val page = YouTubeRepository.search(q)
@@ -113,7 +124,7 @@ class SearchViewModel : ViewModel() {
     fun loadMore() {
         val page = nextPage ?: return
         if (_state.value.loading) return
-        _state.update { it.copy(loading = true) }
+        _state.update { it.copy(loading = true, moreError = null) }
         job = viewModelScope.launch {
             try {
                 val more = YouTubeRepository.searchMore(activeQuery, page)
@@ -128,7 +139,8 @@ class SearchViewModel : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(loading = false, canLoadMore = false, error = e.readable()) }
+                // The page to load stays, for Try again.
+                _state.update { it.copy(loading = false, moreError = e.readable()) }
             }
         }
     }
@@ -144,10 +156,21 @@ private fun List<VideoItem>.newestFirst(): List<VideoItem> = sortedByDescending 
 private const val LIMITED = "YouTube is limiting requests from this network. Wait a while, or switch networks."
 
 /** An error message for people, for the errors YouTube and the network commonly cause. */
-internal fun Throwable.readable(): String = when (this) {
-    is ReCaptchaException, is SignInConfirmNotBotException -> LIMITED
-    // A web page where its API's JSON should be: what YouTube sends a network it's blocking.
-    is ParsingException if message.orEmpty().startsWith("Got HTML document") -> LIMITED
+internal fun Throwable.readable(): String = when {
+    isLimited() -> LIMITED
+    else -> readableReason()
+}
+
+/**
+ * YouTube is limiting requests from this network: a captcha, "sign in to confirm you're not
+ * a bot", or a web page where its API's JSON should be (what it sends a network it's
+ * blocking). It passes; nothing's wrong with what was asked for.
+ */
+internal fun Throwable.isLimited(): Boolean =
+    this is ReCaptchaException || this is SignInConfirmNotBotException ||
+        (this is ParsingException && message.orEmpty().startsWith("Got HTML document"))
+
+private fun Throwable.readableReason(): String = when (this) {
     is AgeRestrictedContentException -> "This video is age-restricted, which needs a signed-in account."
     is GeographicRestrictionException -> "This video isn't available in your country."
     is PaidContentException ->
