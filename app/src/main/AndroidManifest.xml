@@ -14,8 +14,8 @@
 
     <!--
     Watch history and subscriptions stay on the phone, not in a Google Drive backup:
-    dataExtractionRules on Android 12+ (device-to-device transfer to a new phone still
-    works), allowBackup="false" before that (so no fullBackupContent is needed).
+    allowBackup="false" turns cloud backups off, and dataExtractionRules says the same. It
+    has no rules for device-to-device transfer, so moving to a new phone brings everything.
     -->
     <application
         android:name=".App"

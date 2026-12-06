@@ -19,7 +19,7 @@
   <a href="https://github.com/amreshh/antenna/actions/workflows/codeql.yaml"><img alt="CodeQL" src="https://github.com/amreshh/antenna/actions/workflows/codeql.yaml/badge.svg?branch=main"></a>
   <a href="https://github.com/amreshh/antenna/releases"><img alt="Release" src="https://img.shields.io/github/v/release/amreshh/antenna?label=release&color=e85d3f"></a>
   <img alt="Kotlin + Jetpack Compose" src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7f52ff?logo=kotlin&logoColor=white">
-  <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-38a39d?logo=android&logoColor=white">
+  <img alt="Android 17+" src="https://img.shields.io/badge/Android-17%2B-38a39d?logo=android&logoColor=white">
   <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
 </p>
 
@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/tablet-player.png" alt="The player on a tablet: the video with its title, channel, Subscribe button and description on the left, Up next on the right">
+  <img src="docs/screenshots/tablet-player.png" alt="The player on a tablet, paused: its controls over the video, with the SponsorBlock segments marked in green on the seek bar; under it the title, channel, Subscribe and Watch later buttons and description; Up next on the right">
 </p>
 
 ## Contents
@@ -87,8 +87,8 @@
   pinch it or drag one of its bottom corners to resize it (a mouse gets a resize arrow there).
   It stays where you left it, at that size, next time; tap it to bring the player back.
 - **The controls, like YouTube's:** no dark bar along the bottom of the video, but the time in a
-  pill on the left, and ⚙ and fullscreen in one on the right, under the seek bar. **⚙** opens
-  **Quality**, where Auto plays the best quality up to the max set in Settings and shows which
+  pill on the left, and ⚙ and fullscreen in one on the right, under the seek bar. **⚙** opens a
+  menu of frosted glass over the video, with **Quality**, where Auto plays the best quality up to the max set in Settings and shows which
   one is playing, or pick any of the video's qualities the device can play, for that video (it
   carries on from the same spot); and **Playback speed**, from 0.25× to 2×, which stays for the next videos.
 - **Resume where you left off.**
@@ -119,10 +119,11 @@
 
 ### Finding videos
 
-- **Search** (the magnifier at the top) with suggestions as you type and infinite scroll. Tap a
-  result's channel avatar to open the channel: its subscriber count, a Subscribe button and
-  all its videos. The tabs stay along the bottom, under the mini player, like YouTube's, and the
-  magnifier is at the top of a channel's page too (Back from search returns to the channel).
+- **Search** from the box in the middle of the top bar, on every tab, with YouTube's suggestions
+  under it as you type, and infinite scroll. Tap a result's channel avatar to open the channel:
+  its subscriber count, a Subscribe button and all its videos. The tabs stay along the bottom,
+  under the mini player, like YouTube's, and the search box is at the top of a channel's page
+  too (Back from search returns to the channel).
 - **Subscriptions with no account:** tap Subscribe on any video. The Subscriptions tab shows the
   newest uploads from all your channels (pull down to refresh). It opens straight away with the
   feed as it last loaded, while the fresh one loads. Videos show their length, like everywhere
@@ -182,19 +183,23 @@
 - **History, like YouTube:** a red progress bar under every thumbnail you've started, "WATCHED"
   near the end, and a History tab, with each video's channel picture (tap it for the channel). Watched videos can be hidden from the Subscriptions feed.
 - **Tablets and foldables:** the lists become a grid of large thumbnails, with more columns
-  the wider the window, and the tabs along the bottom sit together in the middle. Tapping the
-  tab you're on again takes its list back to the top, on any screen.
+  the wider the window. Tapping the tab you're on again takes its list back to the top, on any
+  screen.
+- **Frosted glass:** the tabs float at the bottom in a glass dock, and the top bar turns to
+  glass once a list scrolls under it; both blur what's behind them, as do the search
+  suggestions and the dialogs, and the Analytics cards are glass too. Behind it all are soft
+  colours, different on each tab, light or dark with the phone's setting.
 
 | | | |
 |---|---|---|
-| ![The player on a phone: title, channel, description and the SponsorBlock segments it will skip](docs/screenshots/player.png) | ![Search results for kurzgesagt](docs/screenshots/search.png) | ![The History tab, with progress bars and a watched video](docs/screenshots/history.png) |
+| ![The player on a phone: the video, then its title, channel, Subscribe and Watch later buttons, description, the SponsorBlock segments it will skip, and Up next](docs/screenshots/player.png) | ![Search results for kurzgesagt planets on a phone, with the tabs in a glass dock along the bottom](docs/screenshots/search.png) | ![The History tab, with progress bars and two watched videos](docs/screenshots/history.png) |
 
-![Search results as a grid of large thumbnails on a tablet](docs/screenshots/tablet-grid.png)
+![Search results as a grid of large thumbnails on a tablet, scrolled under the glass top bar, with the tabs in a glass dock along the bottom](docs/screenshots/tablet-grid.png)
 
 ## Install
 
-Download the APK from the [latest release](https://github.com/amreshh/antenna/releases/latest)
-and open it on your phone. You'll need to allow "Install unknown apps" for the app you open it
+Antenna needs Android 17 or newer. Download the APK from the
+[latest release](https://github.com/amreshh/antenna/releases/latest) and open it on your phone. You'll need to allow "Install unknown apps" for the app you open it
 with (your browser or file manager). New releases install as updates over the old one.
 
 Each release also has the APK's SHA-256, to check the download: `sha256sum -c antenna-v*.apk.sha256`.
@@ -302,8 +307,8 @@ everything, and merging it releases exactly what it built and tested
     checked (`.github/scripts/apk-security.py`). It must not be debuggable, must use HTTPS
     only and stay out of cloud backups, may only export the main screen and request the
     expected permissions, must be signed with scheme v2 or newer, and must stay under 8 MB.
-  - **The smoke test** (`.github/scripts/smoke-test.sh`): that APK on an Android
-    emulator. It has to install, start, show the home screen, load a video in the player,
+  - **The smoke test** (`.github/scripts/smoke-test.sh`): that APK on an Android 17
+    emulator, the oldest Android it runs on. It has to install, start, show the home screen, load a video in the player,
     minimize it, find videos with search and open a result's channel, without crashing. It
     also measures cold start (median of 5, budget 4 s) and memory with a video loaded
     (budget 400 MB), and reports how long the video took to start playing (fetching its
@@ -315,8 +320,11 @@ everything, and merging it releases exactly what it built and tested
   since merging it releases nothing.
 - **Merging into `main`** releases that APK: no checks run again and nothing is rebuilt. It
   gets signed with the release key (the only thing that changes), tagged `vX.Y.Z`, and
-  published as a GitHub Release with its SHA-256 and release notes that group the commits by
-  area (`.github/labeler.yaml`) above GitHub's generated list of pull requests. `main` only
+  published as a GitHub Release with its SHA-256 and release notes that list what changed
+  where in the app (For you, Subscriptions, Watch later, History, Analytics, the player, the
+  other screens and the look, as in `.github/labeler.yaml`, which labels pull requests the
+  same way): each pull request once, by its title, under the part most of it changed, with
+  those of its commits that say more than the title. `main` only
   builds (and smoke-tests) an APK itself when there's no tested one to take: a pull request
   from a fork, one that wasn't up to date with `main`, or one whose run failed or whose APK
   expired (after 30 days, the most the repository's settings keep artifacts).
@@ -330,8 +338,10 @@ everything, and merging it releases exactly what it built and tested
   Dependabot proposes dependency and action updates weekly (`.github/dependabot.yaml`).
   The signing key is only used by a job that builds nothing (it signs the tested APK with
   `apksigner`), and only runs on `main` and tags.
-- **Small and fast:** release builds are shrunk with R8 (about 3 MB instead of 15 MB, and
-  Compose runs faster). `app/proguard-rules.pro` keeps NewPipeExtractor and its JavaScript
+- **Small and fast:** release builds are shrunk with R8, which leaves out the code the app
+  doesn't use and makes Compose run faster. The APK is about 7 MB: its code is stored
+  uncompressed, as Android recommends, so the phone runs it straight from the APK instead of
+  keeping an unpacked copy. `app/proguard-rules.pro` keeps NewPipeExtractor and its JavaScript
   engine whole; if the smoke test fails where a debug build works, look there first.
 
 ### One-time setup
@@ -392,9 +402,13 @@ app/src/main/java/com/antenna/
 ├── data/WatchStats.kt            the Analytics numbers, and narrowing them to what's picked
 ├── data/WatchLog.kt              each stretch of watching (the watch log), and sittings from it
 ├── sponsorblock/SponsorBlockClient.kt   segment lookup + skip reporting
-└── ui/                           Compose screens: search, subscriptions feed, channel list,
-                                  settings, VideoLayouts.kt (phone rows / tablet grid), and
-                                  the player: PlayerViewModel.kt (playback, skip loop,
+└── ui/                           Compose screens: the tabs (ForYouTab.kt,
+                                  SubscriptionsScreens.kt with the feed and channel list,
+                                  WatchLaterTab.kt, HistoryTab.kt; Analytics below), search,
+                                  channel pages, settings, VideoLayouts.kt (phone rows / tablet grid),
+                                  AppBars.kt (the top bar, its search box and the tabs'
+                                  dock), Glass.kt (the frosted glass, and the colours behind
+                                  it), and the player: PlayerViewModel.kt (playback, skip loop,
                                   Subscribe), PlayerScreen.kt (the screen, drawn over the tabs,
                                   and its ⚙ menu), MiniPlayer.kt (swiping it down into the mini
                                   player), FrostedDialog.kt (the app's dialogs), and the
@@ -414,7 +428,6 @@ art/logo.svg                      the logo; the launcher icon (res/drawable) is 
 - Background / picture-in-picture playback (a Media3 `MediaSessionService`)
 - A background refresh of the feed with new-video notifications (WorkManager)
 - Subtitles (`info.subtitles` → `MediaItem.SubtitleConfiguration`)
-- Targeting Android 17 (API 37) once it's checked on a real Android 17 phone (see `targetSdk` in `app/build.gradle.kts`)
 - DeArrow (crowdsourced titles and thumbnails, from the same team as SponsorBlock)
 
 ## License and legal

@@ -30,7 +30,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -62,9 +64,15 @@ import com.antenna.data.formatWatchTime
 /** The Analytics tab's colours: [DarkAnalytics] is the handoff's, [LightAnalytics] its light-mode match. */
 @Immutable
 internal class AnalyticsColors(
-    /** Cards, and the tiles inside them ([raised]). */
+    /**
+     * Cards, see-through glass over the page's colour fields, and the tiles inside them
+     * ([raised]). The cards' rim is lighter along the top ([cardRimTop]), and a soft
+     * [cardShadow] lifts them off the page.
+     */
     val surface: Color,
     val raised: Color,
+    val cardRimTop: Color,
+    val cardShadow: Color,
     /** Empty rings and the tracks of bars; card edges and gridlines; lines between rows; a chart's baseline. */
     val track: Color,
     val border: Color,
@@ -75,6 +83,8 @@ internal class AnalyticsColors(
     val textSecondary: Color,
     val textMuted: Color,
     val textFaint: Color,
+    /** Text on [text]: a tooltip's. */
+    val onText: Color,
     /** The data's colour, and text on it. */
     val accent: Color,
     val onAccent: Color,
@@ -101,21 +111,27 @@ internal class AnalyticsColors(
     /** The Subscribe button, and its text. */
     val button: Color,
     val onButton: Color,
+    /** A round button over the cards (a row's arrows): solid, unlike the glass under it. */
+    val control: Color,
 )
 
 private fun colors(vararg argb: Long) = argb.map { Color(it) }
 
 internal val DarkAnalytics = AnalyticsColors(
-    surface = Color(0xFF17191F),
-    raised = Color(0xFF1E2129),
-    track = Color(0xFF2A2E38),
-    border = Color(0xFF23262E),
-    divider = Color(0xFF1F2229),
-    axis = Color(0xFF353A45),
+    surface = Color.White.copy(alpha = 0.06f),
+    raised = Color.White.copy(alpha = 0.07f),
+    cardRimTop = Color.White.copy(alpha = 0.25f),
+    cardShadow = Color.Black.copy(alpha = 0.28f),
+    track = Color.White.copy(alpha = 0.14f),
+    border = Color.White.copy(alpha = 0.13f),
+    divider = Color.White.copy(alpha = 0.08f),
+    axis = Color.White.copy(alpha = 0.22f),
     text = Color(0xFFEEF0F4),
     textSecondary = Color(0xFFC9CED8),
-    textMuted = Color(0xFFA3A9B6),
-    textFaint = Color(0xFF8B92A0),
+    // Lighter than on a solid card: the colour fields under the glass are brighter than it was.
+    textMuted = Color(0xFFC0C6D0),
+    textFaint = Color(0xFFAAB1BE),
+    onText = Color(0xFF17191F),
     accent = Color(0xFF5AA2F5),
     onAccent = Color(0xFF0B1220),
     warn = Color(0xFFF08A4B),
@@ -123,34 +139,37 @@ internal val DarkAnalytics = AnalyticsColors(
     categorical = colors(0xFF338CED, 0xFFE76624, 0xFF00A888, 0xFFD28E05, 0xFFE24D8B),
     other = Color(0xFF5B6170),
     ordinal = colors(0xFF84B9F3, 0xFF519CED, 0xFF257DE0, 0xFF1B64BE, 0xFF1757AC),
-    heat = colors(0xFF1D2230, 0xFF1B3A66, 0xFF1F5FAE, 0xFF3B8AE8, 0xFF9CC6F6),
+    heat = listOf(Color.White.copy(alpha = 0.06f)) + colors(0xFF1B3A66, 0xFF1F5FAE, 0xFF3B8AE8, 0xFF9CC6F6),
     overHalf = Color(0xFF2F5F9E),
     underHalf = Color(0xFF5B6170),
     tiles = colors(0xFF2F5F9E, 0xFF2A5186, 0xFF26476F, 0xFF233F60),
-    tileOther = Color(0xFF23272F),
+    tileOther = Color.White.copy(alpha = 0.08f),
     onTile = Color(0xFFEEF0F4),
     onTileMuted = Color(0xFFDBE6F5),
     notSubscribed = Color(0xFF4A505E),
     button = Color(0xFFEEF0F4),
     onButton = Color(0xFF0E0F13),
+    control = Color(0xFF2A2E38),
 )
 
 /**
- * The same in light mode: light grey cards with a hairline edge on the white page, a deeper
- * blue (white text on it reads at 5:1), and the heatmap darkening towards more. The faintest
- * text still reads at 4.5:1 on the cards.
+ * The same in light mode: white glass with a hairline edge over the pale colour fields, a
+ * deeper blue (white text on it reads at 5:1), and the heatmap darkening towards more.
  */
 internal val LightAnalytics = AnalyticsColors(
-    surface = Color(0xFFF5F6F8),
-    raised = Color(0xFFEBEDF1),
-    track = Color(0xFFDFE3E9),
-    border = Color(0xFFE3E6EB),
-    divider = Color(0xFFE8EBEF),
-    axis = Color(0xFFC3C8D1),
+    surface = Color.White.copy(alpha = 0.6f),
+    raised = Color(0xFF1D2433).copy(alpha = 0.05f),
+    cardRimTop = Color.White.copy(alpha = 0.9f),
+    cardShadow = Color.Black.copy(alpha = 0.08f),
+    track = Color.Black.copy(alpha = 0.08f),
+    border = Color.Black.copy(alpha = 0.07f),
+    divider = Color.Black.copy(alpha = 0.06f),
+    axis = Color.Black.copy(alpha = 0.18f),
     text = Color(0xFF14161B),
     textSecondary = Color(0xFF353A44),
     textMuted = Color(0xFF555B67),
     textFaint = Color(0xFF626875),
+    onText = Color(0xFFF5F6F8),
     accent = Color(0xFF1F6BD6),
     onAccent = Color(0xFFFFFFFF),
     warn = Color(0xFFD9652A),
@@ -158,16 +177,17 @@ internal val LightAnalytics = AnalyticsColors(
     categorical = colors(0xFF338CED, 0xFFE76624, 0xFF00A888, 0xFFD28E05, 0xFFE24D8B),
     other = Color(0xFF9AA0AB),
     ordinal = colors(0xFF84B9F3, 0xFF519CED, 0xFF257DE0, 0xFF1B64BE, 0xFF1757AC),
-    heat = colors(0xFFE9ECF1, 0xFFCFE0F7, 0xFF8DB8EE, 0xFF4A8DE0, 0xFF1F5FAE),
+    heat = listOf(Color.Black.copy(alpha = 0.05f)) + colors(0xFFCFE0F7, 0xFF8DB8EE, 0xFF4A8DE0, 0xFF1F5FAE),
     overHalf = Color(0xFF9DC0EE),
     underHalf = Color(0xFFB4BAC4),
     tiles = colors(0xFFCFE0F7, 0xFFD9E6F8, 0xFFE2ECF9, 0xFFEAF1FA),
-    tileOther = Color(0xFFE6E8EC),
+    tileOther = Color.Black.copy(alpha = 0.05f),
     onTile = Color(0xFF14161B),
     onTileMuted = Color(0xFF3D4656),
     notSubscribed = Color(0xFFB8BDC7),
     button = Color(0xFF14161B),
     onButton = Color(0xFFFFFFFF),
+    control = Color(0xFFFFFFFF),
 )
 
 internal val LocalAnalytics = staticCompositionLocalOf { DarkAnalytics }
@@ -223,13 +243,18 @@ internal fun AnalyticsCard(
     }
     Column(
         modifier
+            .glassShadow(shape, c.cardShadow, blur = 28.dp, offsetY = 12.dp)
             .clip(shape)
             .background(c.surface)
-            .border(1.dp, c.border, shape)
+            .cardRim(shape, c)
             .padding(padding ?: PaddingValues(room)),
         content = content,
     )
 }
+
+/** Glass's rim on a card, or on the controls at the top: a hairline, lighter along the top. */
+internal fun Modifier.cardRim(shape: Shape, c: AnalyticsColors): Modifier =
+    border(1.dp, Brush.verticalGradient(0f to c.cardRimTop, 0.35f to c.border, 1f to c.border), shape)
 
 /** A card's title, a line under it saying what it shows, and [trailing] on the right (a link, say). */
 @Composable

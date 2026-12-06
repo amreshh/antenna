@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.FilterChip
@@ -56,12 +57,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -225,7 +224,7 @@ fun FeedTab(
 
     if (channels.isEmpty()) {
         Column(
-            modifier.padding(32.dp),
+            modifier.padding(barsPadding()).padding(32.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -278,9 +277,10 @@ private fun ChannelList(
     withNew: Set<String>,
     modifier: Modifier = Modifier,
 ) {
+    val bars = LocalBars.current
     Column(modifier) {
         var menu by remember { mutableStateOf(false) }
-        Box(Modifier.padding(start = 8.dp, top = 4.dp)) {
+        Box(Modifier.padding(start = 8.dp, top = bars.top + 4.dp)) {
             TextButton(onClick = { menu = true }) {
                 Text(sort.label, style = MaterialTheme.typography.titleSmall)
                 Icon(Icons.Default.ArrowDropDown, contentDescription = "Sort channels")
@@ -297,7 +297,7 @@ private fun ChannelList(
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = bars.bottom + 4.dp)) {
             item(key = "all") {
                 ChannelEntry(
                     name = "All channels",
@@ -417,32 +417,55 @@ private fun FeedGrid(
     onLoadMore: () -> Unit,
     modifier: Modifier,
 ) {
-    PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onRefresh, modifier = modifier) {
+    val bars = LocalBars.current
+    // The picked channel and the Videos / Shorts chips stay in place above the list, below the
+    // top bar: the list scrolls under them no further, so the bar stays clear.
+    val above = channel != null || shorts.isNotEmpty()
+    RefreshBox(isRefreshing = state.refreshing, onRefresh = onRefresh, modifier = modifier) {
         Column(Modifier.fillMaxSize()) {
+            if (above) Spacer(Modifier.height(bars.top))
             channel?.let { PickedChannelHeader(it, onOpenChannel, onUnsubscribe, Modifier.padding(horizontal = 16.dp)) }
-            // Kept in place above the list, whichever it shows.
             if (shorts.isNotEmpty()) VideosOrShorts(showShorts, onShowShorts, Modifier.padding(horizontal = 16.dp))
-            // The status lines in line with the list: phone rows have no room around them,
-            // the grids' cards do.
-            if (showShorts) {
-                ShortsGrid(Modifier.weight(1f)) {
-                    feedStatus(state, inset = 0.dp)
-                    shortItems(shorts, onClick = onOpenVideo)
-                }
-            } else {
-                VideoGrid(Modifier.weight(1f)) { wide ->
-                    feedStatus(state, inset = if (wide) 0.dp else 16.dp)
-                    videoItems(
-                        videos, wide,
-                        onClick = onOpenVideo,
-                        onChannelClick = onOpenChannel,
-                        onShown = onVideoShown,
-                    )
-                    // Until all of the picked channel's Videos tab is loaded.
-                    if (more != null && (more.hasMore || more.loading || more.error != null)) {
-                        loadMoreItem(more.loading, more.error, loaded = more.videos.size, onLoadMore, inset = if (wide) 0.dp else 16.dp)
-                    }
-                }
+            CompositionLocalProvider(LocalBars provides if (above) bars.copy(top = 0.dp, cover = null) else bars) {
+                FeedList(state, videos, shorts, showShorts, onOpenVideo, onOpenChannel, onVideoShown, more, onLoadMore, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** The feed's videos, or its Shorts, with the refresh's progress and errors at the top. */
+@Composable
+private fun FeedList(
+    state: FeedUiState,
+    videos: List<VideoItem>,
+    shorts: List<VideoItem>,
+    showShorts: Boolean,
+    onOpenVideo: OpenVideo,
+    onOpenChannel: (Channel) -> Unit,
+    onVideoShown: (VideoItem) -> Unit,
+    more: ChannelVideos?,
+    onLoadMore: () -> Unit,
+    modifier: Modifier,
+) {
+    // The status lines in line with the list: phone rows have no room around them,
+    // the grids' cards do.
+    if (showShorts) {
+        ShortsGrid(modifier) {
+            feedStatus(state, inset = 0.dp)
+            shortItems(shorts, onClick = onOpenVideo)
+        }
+    } else {
+        VideoGrid(modifier) { wide ->
+            feedStatus(state, inset = if (wide) 0.dp else 16.dp)
+            videoItems(
+                videos, wide,
+                onClick = onOpenVideo,
+                onChannelClick = onOpenChannel,
+                onShown = onVideoShown,
+            )
+            // Until all of the picked channel's Videos tab is loaded.
+            if (more != null && (more.hasMore || more.loading || more.error != null)) {
+                loadMoreItem(more.loading, more.error, loaded = more.videos.size, onLoadMore, inset = if (wide) 0.dp else 16.dp)
             }
         }
     }
@@ -573,21 +596,28 @@ fun ChannelsScreen(vm: FeedViewModel, onBack: () -> Unit) {
         vm.importTakeout(uri) { message -> Toast.makeText(app, message, Toast.LENGTH_LONG).show() }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Subscriptions (${channels.size})") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
+    GlassScaffold(
+        fields = Fields.Subscriptions,
+        topBar = { backdrop, covered ->
+            GlassTopBar(
+                backdrop,
+                covered,
+                start = {
+                    GlassIconButton(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", onClick = onBack)
+                    Text(
+                        "Subscriptions (${channels.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 12.dp),
+                    )
                 },
                 actions = {
-                    TextButton(onClick = {
+                    GlassTextButton("Import", onClick = {
                         importer.launch(arrayOf("text/*", "application/csv", "application/octet-stream"))
-                    }) { Text("Import") }
-                    Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More options") }
+                    })
+                    Box(Modifier.padding(start = 8.dp)) {
+                        GlassIconButton(Icons.Default.MoreVert, contentDescription = "More options", onClick = { menu = true })
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(
                                 text = { Text("Export as CSV") },
@@ -612,8 +642,10 @@ fun ChannelsScreen(vm: FeedViewModel, onBack: () -> Unit) {
         },
         // room for the mini player while a video plays
         bottomBar = { MiniPlayerSlot(Modifier.navigationBarsPadding()) },
-    ) { padding ->
-        LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+    ) {
+        val list = rememberLazyListState()
+        CoversTopBar(list)
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = barsPadding()) {
             item {
                 Column(Modifier.padding(16.dp)) {
                     Text(

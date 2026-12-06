@@ -2,7 +2,6 @@ package com.antenna.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -98,6 +97,14 @@ fun AnalyticsTab(onOpenChannel: (Channel) -> Unit, modifier: Modifier = Modifier
 /** The tab's parts, as the switcher at the top names them. */
 internal enum class AnalyticsSection(val label: String) { Habits("Habits"), Content("Content"), Discovery("Discovery") }
 
+/** The colour fields behind each part, from the design. */
+internal val AnalyticsSection.fields: List<ColourField>
+    get() = when (this) {
+        AnalyticsSection.Habits -> Fields.Habits
+        AnalyticsSection.Content -> Fields.Content
+        AnalyticsSection.Discovery -> Fields.Discovery
+    }
+
 @Composable
 private fun AnalyticsPage(onOpenChannel: (Channel) -> Unit, modifier: Modifier) {
     val context = LocalContext.current
@@ -126,6 +133,7 @@ private fun AnalyticsPage(onOpenChannel: (Channel) -> Unit, modifier: Modifier) 
             prefs.analyticsSection = s.name
         }
     }
+    ScreenFields(section.fields)
     var range by rememberSaveable { mutableStateOf(StatsRange.All) }
     /**
      * The hours the watch time chart is zoomed to, as whole bars (hour indexes, the second not
@@ -223,11 +231,12 @@ private fun AnalyticsPage(onOpenChannel: (Channel) -> Unit, modifier: Modifier) 
         seen.clear()
         seen += n.filters
     }
+    CoversTopBar(list)
     val side = if (wide) 24.dp else 16.dp
     LazyColumn(
         modifier,
         state = list,
-        contentPadding = PaddingValues(start = side, end = side, top = 8.dp, bottom = 24.dp),
+        contentPadding = barsPadding(horizontal = side, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(CardGap),
     ) {
         item(key = "head") { Header(section, pickSection, range, pickRange, scopeOf(n, zoomLabel), wide) }
@@ -331,7 +340,7 @@ private fun SectionTabs(section: AnalyticsSection, onSection: (AnalyticsSection)
         modifier
             .clip(CircleShape)
             .background(c.surface)
-            .border(1.dp, c.border, CircleShape)
+            .cardRim(CircleShape, c)
             .padding(4.dp)
             .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -367,7 +376,7 @@ private fun RangeControl(range: StatsRange, onRange: (StatsRange) -> Unit) {
         Modifier
             .clip(shape)
             .background(c.surface)
-            .border(1.dp, c.border, shape)
+            .cardRim(shape, c)
             .padding(3.dp)
             .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),

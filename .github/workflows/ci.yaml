@@ -660,7 +660,7 @@ jobs:
           SUMMARY: ${{ runner.temp }}/smoke-summary.md
           SCREENSHOTS: ${{ runner.temp }}/smoke-screenshots
         with:
-          api-level: 35 # Android 15, which many phones run (the app targets 36, see app/build.gradle.kts)
+          api-level: 37.0 # Android 17, the oldest the app runs on (minSdk, app/build.gradle.kts)
           target: google_apis
           arch: x86_64
           cores: 4
@@ -915,18 +915,21 @@ jobs:
           name: release
           path: dist
 
-      # The commits of the pull requests merged since the previous release,
-      # by area (.github/scripts/release-notes.sh), above GitHub's generated
-      # notes, which list only the pull requests. Without them (first
-      # release, or the script failed) the release still goes out.
+      # What changed since the previous release, by area
+      # (.github/scripts/release-notes.sh): each pull request once, by its
+      # title, with those of its commits that say more. They're the release's
+      # notes, in place of GitHub's generated ones (the same pull requests, in
+      # one list), which are only used without them: the first release, or
+      # the script failed. Either way the release goes out.
       - name: Release notes
         if: needs.plan.outputs.previous != ''
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           PREVIOUS: ${{ needs.plan.outputs.previous }}
+          VERSION: v${{ needs.plan.outputs.version }}
         run: |
-          .github/scripts/release-notes.sh "$PREVIOUS" "$GITHUB_SHA" > "$RUNNER_TEMP/notes.md"
+          .github/scripts/release-notes.sh "$PREVIOUS" "$GITHUB_SHA" "$VERSION" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
 
       # Tags created with GITHUB_TOKEN don't trigger workflows, so this won't
@@ -937,12 +940,14 @@ jobs:
           VERSION: v${{ needs.plan.outputs.version }}
           PREVIOUS: ${{ needs.plan.outputs.previous }}
         run: |
-          args=(--repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes)
-          if [ -n "$PREVIOUS" ]; then
-            args+=(--notes-start-tag "$PREVIOUS")
-          fi
+          args=(--repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION")
           if [ -s "$RUNNER_TEMP/notes.md" ]; then
             args+=(--notes-file "$RUNNER_TEMP/notes.md")
+          else
+            args+=(--generate-notes)
+            if [ -n "$PREVIOUS" ]; then
+              args+=(--notes-start-tag "$PREVIOUS")
+            fi
           fi
           if [[ "$VERSION" == *-* ]]; then
             args+=(--prerelease)

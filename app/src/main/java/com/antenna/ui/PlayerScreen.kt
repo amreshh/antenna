@@ -1,14 +1,17 @@
 package com.antenna.ui
 
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
+import android.view.Gravity
+import android.view.WindowInsetsController
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
@@ -19,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.materialIcon
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
@@ -591,8 +595,23 @@ private fun View.boundsInWindow(): IntRect {
     return IntRect(at[0], at[1], at[0] + width, at[1] + height)
 }
 
-/** The player's menu: over the video, so always dark, like YouTube's. */
-private val PlayerMenuColor = Color.Black.copy(alpha = 0.88f)
+/**
+ * The player's menu: over the video, so always dark, like YouTube's, and frosted glass, like
+ * the app's bars: the video behind it, blurred, under a dark frost (darker than the bars', so
+ * white text reads over a bright picture), inside a light rim. Where there's no blur (battery
+ * saver, a device that can't), nearly solid.
+ */
+private val PlayerMenuShape = RoundedCornerShape(16.dp)
+private val PlayerMenuGlass = Color.Black.copy(alpha = 0.5f)
+private val PlayerMenuSolid = Color.Black.copy(alpha = 0.88f)
+private val PlayerMenuFrost = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.02f)))
+private val PlayerMenuRim = BorderStroke(
+    1.dp,
+    Brush.verticalGradient(0f to Color.White.copy(alpha = 0.3f), 0.4f to Color.White.copy(alpha = 0.12f), 1f to Color.White.copy(alpha = 0.12f)),
+)
+
+/** Less than the dialogs' 30 dp: the menu is small, and what's behind it moves. */
+private val PlayerMenuBlur = 24.dp
 private val PlayerMenuWidth = 240.dp
 private val PlayerMenuText = Color.White
 private val PlayerMenuDetail = Color.White.copy(alpha = 0.7f)
@@ -633,25 +652,32 @@ private fun SettingsMenu(
     onDismiss: () -> Unit,
 ) {
     var page by remember { mutableStateOf(SettingsPage.Main) }
-    val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     val qualityLabel = when {
         chosenQuality != null -> "${chosenQuality}p"
         playingQuality != null -> "Auto (${playingQuality}p)"
         else -> "Auto"
     }
-    Popup(
-        popupPositionProvider = remember(anchor, gap) { AboveAnchor(anchor, gap) },
-        onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true),
-    ) {
+    // About how tall it is, to choose between above ⚙ and below it: its rows and padding.
+    val rows = when (page) {
+        SettingsPage.Main -> listOf(qualities.isNotEmpty(), speed != null).count { it }
+        SettingsPage.Quality -> 2 + qualities.size
+        SettingsPage.Speed -> 1 + Speeds.size
+    }
+    PlayerMenuWindow(anchor, height = PlayerMenuRowHeight * rows + 17.dp, onDismiss) { blurred, room ->
         Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = PlayerMenuColor,
+            shape = PlayerMenuShape,
+            color = if (blurred) PlayerMenuGlass else PlayerMenuSolid,
             contentColor = PlayerMenuText,
-            modifier = Modifier.width(PlayerMenuWidth),
+            border = PlayerMenuRim,
+            modifier = Modifier.width(PlayerMenuWidth).heightIn(max = room),
         ) {
-            // Scrolls when it's taller than the window (the speeds, on a phone held sideways).
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+            // Scrolls when it's taller than its room (the speeds, on a phone held sideways).
+            Column(
+                Modifier
+                    .then(if (blurred) Modifier.background(PlayerMenuFrost) else Modifier)
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 8.dp),
+            ) {
                 when (page) {
                     SettingsPage.Main -> {
                         if (qualities.isNotEmpty()) {
@@ -693,23 +719,89 @@ private fun SettingsMenu(
 }
 
 /**
- * Places a popup above [anchor] (in window coordinates) with its right edge at the anchor's,
- * [gap] away from it and from the window's edges; below the anchor when there's no room above.
+ * The ⚙ menu's window: above [anchor] (⚙'s pill, in the window's pixels) with its right edge at
+ * the anchor's, or below it when it's too tall for the room above ([menuPlace]); [height] is
+ * about how tall it is. It's a window of its own so that the system can blur what's behind it:
+ * the video, which the app can't blur itself, as it's drawn on a surface of its own, under the
+ * app's window. [content] gets whether it's blurred and how tall it may be. Tapping outside it,
+ * or Back, calls [onDismiss].
  */
-private class AboveAnchor(private val anchor: IntRect, private val gap: Int) : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowSize: IntSize,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize,
-    ): IntOffset {
-        val x = (anchor.right - popupContentSize.width)
-            .coerceAtMost(windowSize.width - popupContentSize.width - gap)
-            .coerceAtLeast(gap)
-        val above = anchor.top - gap - popupContentSize.height
-        val y = if (above >= gap) above
-        else (anchor.bottom + gap).coerceAtMost(windowSize.height - popupContentSize.height - gap).coerceAtLeast(gap)
-        return IntOffset(x, y)
+@Composable
+private fun PlayerMenuWindow(
+    anchor: IntRect,
+    height: Dp,
+    onDismiss: () -> Unit,
+    content: @Composable (blurred: Boolean, room: Dp) -> Unit,
+) {
+    val density = LocalDensity.current
+    val host = LocalView.current.rootView
+    val place = with(density) {
+        menuPlace(anchor, IntSize(host.width, host.height), height.roundToPx(), PlayerMenuWidth.roundToPx(), 8.dp.roundToPx())
+    }
+    // In fullscreen the system bars are hidden. The menu's window has the focus, so it decides
+    // whether they show: it keeps them hidden too.
+    val barsHidden = remember(host) { host.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.statusBars()) == false }
+    // Android puts a new dialog's window in the middle, and it gets to its place a frame later:
+    // until then it shows nothing, not even the blur.
+    var placed by remember { mutableStateOf(false) }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            // placed in the whole window's pixels, like the anchor
+            decorFitsSystemWindows = false,
+            backgroundBlurRadius = if (placed) PlayerMenuBlur else Dp.Unspecified,
+            // the blur takes the menu's rounded corners
+            windowShape = PlayerMenuShape,
+            // no dimming: the video plays on around it
+            scrimAlpha = 0f,
+        ),
+    ) {
+        val window = (LocalView.current.parent as DialogWindowProvider).window
+        SideEffect {
+            val attrs = window.attributes
+            if (!placed || attrs.gravity != place.gravity || attrs.x != place.x || attrs.y != place.y) {
+                attrs.gravity = place.gravity
+                attrs.x = place.x
+                attrs.y = place.y
+                attrs.windowAnimations = 0 // there at once, like a popup
+                window.attributes = attrs
+            }
+            if (barsHidden) {
+                window.insetsController?.run {
+                    systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(android.view.WindowInsets.Type.systemBars())
+                }
+            }
+            placed = true
+        }
+        RoundBlurCorners()
+        Box(Modifier.alpha(if (placed) 1f else 0f)) {
+            content(windowBlurOn(), with(density) { place.room.toDp() })
+        }
+    }
+}
+
+/** Where the ⚙ menu's window goes: its gravity and offsets, and how tall it may be ([room]), in pixels. */
+internal data class MenuPlace(val gravity: Int, val x: Int, val y: Int, val room: Int)
+
+/**
+ * Where the ⚙ menu goes in a [window] this big: [gap] above [anchor], growing upwards, with
+ * its right edge at the anchor's ([width] wide, kept [gap] inside the window). Below the anchor
+ * instead when it's [height] tall and that doesn't fit above, unless there's even less room
+ * below. Either way it may be as tall as the room on its side, and scrolls when it's taller.
+ *
+ * LEFT, not START: [x] is from the window's left edge (where the anchor's bounds are
+ * measured from) in either direction of text; START would measure it from the right.
+ */
+@SuppressLint("RtlHardcoded")
+internal fun menuPlace(anchor: IntRect, window: IntSize, height: Int, width: Int, gap: Int): MenuPlace {
+    val x = (anchor.right - width).coerceAtMost(window.width - width - gap).coerceAtLeast(gap)
+    val above = (anchor.top - gap * 2).coerceAtLeast(0)
+    val below = (window.height - anchor.bottom - gap * 2).coerceAtLeast(0)
+    return if (height <= above || above >= below) {
+        MenuPlace(Gravity.BOTTOM or Gravity.LEFT, x, window.height - anchor.top + gap, above)
+    } else {
+        MenuPlace(Gravity.TOP or Gravity.LEFT, x, anchor.bottom + gap, below)
     }
 }
 

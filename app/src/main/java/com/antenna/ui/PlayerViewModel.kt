@@ -1,6 +1,8 @@
 package com.antenna.ui
 
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import android.net.ConnectivityManager
 import androidx.media3.exoplayer.source.MediaSource
 import kotlinx.coroutines.withContext
@@ -212,6 +214,17 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     /** The open video's start is still to be logged: it was opened to play straight away. */
     private var timingStart = false
 
+    /**
+     * Media3's renderers, with the emulator's own decoders (c2.goldfish) tried last: when an
+     * app targets Android 17, they reject the input they're given (Codec2's "Invalid block data
+     * in C2ConstLinearBlock"), and every video fails with ERROR_CODE_DECODING_FAILED. Android's
+     * own decoders play the same videos. Phones and tablets don't have goldfish decoders, so
+     * nothing changes on them.
+     */
+    private fun renderers() = DefaultRenderersFactory(app).setMediaCodecSelector { mimeType, secure, tunneling ->
+        MediaCodecUtil.getDecoderInfos(mimeType, secure, tunneling).sortedBy { it.name.startsWith("c2.goldfish.") }
+    }
+
     /** Videos you came from via "Up next", so Back goes to the previous one like YouTube. */
     private val backStack = ArrayDeque<String>()
 
@@ -223,7 +236,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         }
     }
 
-    private fun buildPlayer(): ExoPlayer = ExoPlayer.Builder(app)
+    private fun buildPlayer(): ExoPlayer = ExoPlayer.Builder(app, renderers())
         // Pause for calls and other apps' audio, and when headphones are unplugged
         // (instead of carrying on through the speaker).
         .setAudioAttributes(

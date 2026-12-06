@@ -1,94 +1,49 @@
 package com.antenna.ui
 
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.channels.BufferOverflow
-import androidx.compose.ui.unit.sp
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.ripple
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.foundation.text.TextAutoSize
 import android.content.Intent
-import androidx.core.net.toUri
 import android.content.pm.ActivityInfo
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.content.res.Configuration
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.viewModels
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
-import com.antenna.data.OpenSource
-import com.antenna.data.clearWatched
-import com.antenna.data.videoIdOf
-import com.antenna.data.watchUrl
-import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
-import com.antenna.data.WatchHistoryStore
-import com.antenna.data.WatchLaterStore
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -96,37 +51,39 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.foundation.focusGroup
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextOverflow
-import com.antenna.R
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.antenna.R
 import com.antenna.data.Channel
+import com.antenna.data.OpenSource
+import com.antenna.data.Prefs
 import com.antenna.data.VideoItem
+import com.antenna.data.WatchHistoryStore
+import com.antenna.data.WatchLaterStore
+import com.antenna.data.clearWatched
+import com.antenna.data.videoIdOf
+import com.antenna.data.watchUrl
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 
 /**
  * The app's only screen: the tabs, with the player drawn over them (PlayerSheet). Minimizing
@@ -252,17 +209,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyImmersive(on: Boolean) {
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        val controller = window.insetsController ?: return
         if (on) {
-            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsets.Type.systemBars())
         } else {
-            controller.show(WindowInsetsCompat.Type.systemBars())
+            controller.show(WindowInsets.Type.systemBars())
         }
     }
 }
 
-private enum class Tab(val label: String) {
+internal enum class Tab(val label: String) {
     ForYou("For you"), Subscriptions("Subscriptions"), WatchLater("Watch later"), History("History"), Analytics("Analytics")
 }
 private enum class Overlay { Settings, Channels }
@@ -273,29 +230,50 @@ internal val ChannelSaver = listSaver<Channel?, String?>(
     restore = { l -> if (l.size == 3) Channel(l[0]!!, l[1]!!, l[2]) else null },
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * The tabs, in frosted glass: each scrolls under the bar at the top, with the search box in
+ * its middle, and under the dock of tabs floating at the bottom (GlassScaffold). A search's
+ * results and a channel's page show in place of the tab.
+ */
 @Composable
 fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, channel: Channel?, onChannelChange: (Channel?) -> Unit) {
     /** Opens a video, noting where from (the watch log's "Where you open videos"). */
     fun openFrom(source: OpenSource): OpenVideo = { video -> onOpenVideo(video, source) }
     var tab by rememberSaveable { mutableStateOf(Tab.ForYou) }
     var overlay by rememberSaveable { mutableStateOf<Overlay?>(null) }
-    /** Search (the magnifier in the top bar): shown in place of the current tab. */
+    /** A search's results: shown in place of the current tab. */
     var searching by rememberSaveable { mutableStateOf(false) }
-    /** The channel's page search was opened from (its magnifier), to go back to when search closes. */
+    /** The channel's page the search was made on, to go back to when its results close. */
     var searchedFrom by rememberSaveable(stateSaver = ChannelSaver) { mutableStateOf<Channel?>(null) }
+    val search = viewModel<SearchViewModel>()
+    /** Where the search box is, for the suggestions under it. */
+    val searchBox = remember { SearchAnchor() }
 
-    /** Leaves search: back to the channel's page it was opened from, if it was, or else the tab. */
+    /**
+     * Leaves the results: back to the channel's page the search was made on, if it was, or else
+     * the tab, with the search box empty again.
+     */
     fun closeSearch() {
         searching = false
+        search.clear()
         searchedFrom?.let(onChannelChange)
         searchedFrom = null
+    }
+
+    /** A search was made: its results show, over the channel's page it was made on (closing them goes back there). */
+    fun showResults() {
+        channel?.let { c ->
+            searchedFrom = c
+            onChannelChange(null)
+        }
+        searching = true
     }
     // Keeps each tab's saved state (how far down its list is scrolled) while another tab or
     // screen replaces it, so Back from a channel returns to the same spot in the results.
     val tabsState = rememberSaveableStateHolder()
     var confirmClearHistory by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val prefs = remember(context) { Prefs(context) }
     /** Taps on the tab that's showing ([LocalScrollToTop]). */
     val scrollToTop = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
 
@@ -312,25 +290,35 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, channel: Channel?, 
         }
         null -> Unit
     }
+    // The search box, and its suggestions under it, on the tabs and on a channel's page alike.
+    val searchField = @Composable { SearchField(search, searchBox, onSearch = ::showResults) }
+    val suggestions = @Composable { backdrop: Backdrop, barBottom: Dp ->
+        SearchSuggestions(search, searchBox, backdrop, barBottom) { text ->
+            search.searchFor(text)
+            searchBox.leave()
+            showResults()
+        }
+    }
     /**
      * The tabs along the bottom, with the mini player's place above them: under the tab that's
      * showing and under a channel's page, like YouTube's. On a channel's page a tab closes it.
      */
-    val bottomBar = @Composable {
-        Column {
-            MiniPlayerSlot()
-            BottomTabs(
-                selected = tab.takeUnless { searching },
-                onSelect = { t ->
-                    // The tab that's showing, tapped again: its list back to the top.
-                    if (t == tab && !searching && channel == null) scrollToTop.tryEmit(Unit)
-                    onChannelChange(null)
-                    tab = t
+    val bottomBar = @Composable { backdrop: Backdrop ->
+        TabsDock(
+            backdrop,
+            selected = tab.takeUnless { searching },
+            onSelect = { t ->
+                // The tab that's showing, tapped again: its list back to the top.
+                if (t == tab && !searching && channel == null) scrollToTop.tryEmit(Unit)
+                onChannelChange(null)
+                tab = t
+                if (searching) {
                     searching = false
-                    searchedFrom = null
-                },
-            )
-        }
+                    search.clear()
+                }
+                searchedFrom = null
+            },
+        )
     }
     // A channel's page, shown in place of the tab (or the search results) it was opened from.
     channel?.let { c ->
@@ -338,13 +326,9 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, channel: Channel?, 
         ChannelScreen(
             viewModel<ChannelViewModel>(), c,
             onBack = { onChannelChange(null) },
-            onSearch = {
-                // Over the channel's page, like YouTube's: closing search comes back to it.
-                searchedFrom = c
-                onChannelChange(null)
-                searching = true
-            },
             onOpenVideo = openFrom(OpenSource.Channel),
+            search = searchField,
+            suggestions = suggestions,
             bottomBar = bottomBar,
         )
         return
@@ -368,22 +352,16 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, channel: Channel?, 
         )
     }
 
-    Scaffold(
-        topBar = {
-            if (searching) {
-                TopAppBar(
-                    navigationIcon = {
-                        IconButton(onClick = { closeSearch() }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    },
-                    title = { SearchField(viewModel<SearchViewModel>()) },
-                )
-                return@Scaffold
-            }
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+    GlassScaffold(
+        fields = if (searching) Fields.ForYou else tab.fields(prefs),
+        topBar = { backdrop, covered ->
+            GlassTopBar(
+                backdrop,
+                covered,
+                start = {
+                    if (searching) {
+                        GlassIconButton(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", onClick = ::closeSearch)
+                    } else {
                         AntennaLogo(onClick = { tab = Tab.ForYou })
                         // The other tabs say what they are with their lists; Analytics is a page of its own.
                         if (tab == Tab.Analytics) {
@@ -391,38 +369,33 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, channel: Channel?, 
                         }
                     }
                 },
+                search = searchField,
                 actions = {
-                    IconButton(onClick = { searching = true }) {
-                        Icon(Icons.Default.Search, contentDescription = "Search")
-                    }
-                    when (tab) {
-                        Tab.Subscriptions -> IconButton(onClick = { overlay = Overlay.Channels }) {
-                            Icon(Icons.Default.Edit, contentDescription = "Manage subscriptions")
+                    if (!searching) {
+                        when (tab) {
+                            Tab.Subscriptions -> GlassIconButton(Icons.Default.Edit, contentDescription = "Manage subscriptions", onClick = { overlay = Overlay.Channels })
+                            Tab.History -> GlassIconButton(Icons.Default.Delete, contentDescription = "Clear history", onClick = { confirmClearHistory = true })
+                            Tab.WatchLater -> GlassTextButton("Remove watched", onClick = {
+                                val history = WatchHistoryStore.get(context)
+                                val removed = WatchLaterStore.get(context).removeWatched { history.entryFor(it.url)?.isWatched == true }
+                                val message = if (removed == 0) "No watched videos to remove" else "Removed $removed watched video${if (removed == 1) "" else "s"}"
+                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                            })
+                            Tab.ForYou, Tab.Analytics -> Unit
                         }
-                        Tab.History -> IconButton(onClick = { confirmClearHistory = true }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Clear history")
-                        }
-                        Tab.WatchLater -> TextButton(onClick = {
-                            val history = WatchHistoryStore.get(context)
-                            val removed = WatchLaterStore.get(context).removeWatched { history.entryFor(it.url)?.isWatched == true }
-                            val message = if (removed == 0) "No watched videos to remove" else "Removed $removed watched video${if (removed == 1) "" else "s"}"
-                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                        }) { Text("Remove watched") }
-                        Tab.ForYou, Tab.Analytics -> Unit
                     }
-                    IconButton(onClick = { overlay = Overlay.Settings }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
-                    }
+                    GlassIconButton(Icons.Default.Settings, contentDescription = "Settings", onClick = { overlay = Overlay.Settings })
                 },
             )
         },
         bottomBar = bottomBar,
-    ) { padding ->
-        val modifier = Modifier.padding(padding).fillMaxSize()
+        overlay = suggestions,
+    ) {
+        val modifier = Modifier.fillMaxSize()
         CompositionLocalProvider(LocalScrollToTop provides scrollToTop) {
             tabsState.SaveableStateProvider(if (searching) "search" else tab.name) {
                 if (searching) {
-                    SearchResults(viewModel<SearchViewModel>(), openFrom(OpenSource.Search), onOpenChannel = onChannelChange, modifier)
+                    SearchResults(search, openFrom(OpenSource.Search), onOpenChannel = onChannelChange, modifier)
                     return@SaveableStateProvider
                 }
                 when (tab) {
@@ -443,93 +416,23 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, channel: Channel?, 
     }
 }
 
-/** How wide each tab is at most: on big screens the tabs sit together in the middle of the bar. */
-private val TabWidth = 96.dp
-
-/**
- * The tabs along the bottom, in the page's own colour (not Material's grey) so the bar blends
- * in. Smaller than Material's navigation bar (56 dp rather than 80): a slightly smaller icon,
- * with its name close under it. On a phone the five share the width; on a wider screen they
- * keep their width and sit together in the middle, rather than spreading across the screen.
- */
-@Composable
-private fun BottomTabs(selected: Tab?, onSelect: (Tab) -> Unit) {
-    BoxWithConstraints(
-        Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
-        contentAlignment = Alignment.Center,
-    ) {
-        val width = minOf(maxWidth / Tab.entries.size, TabWidth)
-        Row(Modifier.selectableGroup()) {
-            Tab.entries.forEach { t ->
-                BottomTab(t, selected = t == selected, onClick = { onSelect(t) }, modifier = Modifier.width(width))
-            }
-        }
-    }
-}
-
-/**
- * One tab: its icon in a pill that fills in when it's picked (growing from the middle, like
- * Material's), and its name under it.
- */
-@Composable
-private fun BottomTab(tab: Tab, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
-    val interaction = remember { MutableInteractionSource() }
-    val fill by animateFloatAsState(if (selected) 1f else 0f, label = "tab indicator")
-    Column(
-        modifier
-            .selectable(selected, interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick)
-            .padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier
-                .size(width = 52.dp, height = 28.dp)
-                .clip(CircleShape)
-                .drawBehind {
-                    val w = size.width * fill
-                    if (w > 0f) {
-                        drawRoundRect(
-                            colors.secondaryContainer,
-                            topLeft = Offset((size.width - w) / 2, 0f),
-                            size = Size(w, size.height),
-                            cornerRadius = CornerRadius(size.height / 2),
-                        )
-                    }
-                }
-                .indication(interaction, ripple()),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                tab.icon(),
-                contentDescription = null,
-                tint = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
-                modifier = Modifier.size(22.dp),
-            )
-        }
-        // Five tabs on a phone: a long name ("Subscriptions") shrinks a little to fit rather
-        // than being cut off.
-        Text(
-            tab.label,
-            color = if (selected) colors.onSurface else colors.onSurfaceVariant,
-            style = MaterialTheme.typography.labelMedium.copy(lineHeight = 14.sp),
-            maxLines = 1,
-            softWrap = false,
-            autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 12.sp, stepSize = 0.5.sp),
-            modifier = Modifier.padding(top = 2.dp),
-        )
-    }
-}
-
-private fun Tab.icon(): ImageVector = when (this) {
+internal fun Tab.icon(): ImageVector = when (this) {
     Tab.ForYou -> Icons.Default.Home
     Tab.Subscriptions -> Icons.AutoMirrored.Filled.List
     Tab.WatchLater -> BookmarkIcon
     Tab.History -> Icons.Default.DateRange
     Tab.Analytics -> AnalyticsIcon
+}
+
+/**
+ * The colour fields behind a tab. Analytics starts with those of the part it was left on, and
+ * sets each part's own as it's picked (ScreenFields).
+ */
+private fun Tab.fields(prefs: Prefs): List<ColourField> = when (this) {
+    Tab.ForYou -> Fields.ForYou
+    Tab.Subscriptions -> Fields.Subscriptions
+    Tab.WatchLater, Tab.History -> Fields.History
+    Tab.Analytics -> (AnalyticsSection.entries.firstOrNull { it.name == prefs.analyticsSection } ?: AnalyticsSection.Habits).fields
 }
 
 /** The logo, in the top bar like YouTube's. Tapping it goes home: the For you tab. */
@@ -553,110 +456,7 @@ private fun AntennaLogo(onClick: () -> Unit) {
 /** The search's error message, for the smoke test (it tells YouTube's limits from bugs). */
 internal const val TAG_SEARCH_ERROR = "search_error"
 
-/** YouTube's suggestions for what's being typed; tapping one searches for it. */
-@Composable
-private fun Suggestions(suggestions: List<String>, modifier: Modifier, onPick: (String) -> Unit) {
-    LazyColumn(modifier) {
-        items(suggestions) { text ->
-            Row(
-                Modifier
-                    .widthIn(max = 776.dp)
-                    .fillMaxWidth()
-                    .clickable { onPick(text) }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-            ) {
-                Icon(
-                    Icons.Default.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(text, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
-
-/** How tall the search box is, at the default text size (it grows with larger text). */
-private val SearchFieldHeight = 40.dp
-
-/**
- * The search box, in the top bar while searching: a pill as wide as the window, like YouTube's,
- * with ✕ inside it to clear what's typed. It takes the focus (and brings up the keyboard) when
- * there are no results yet, nor any coming.
- */
-@Composable
-private fun SearchField(vm: SearchViewModel) {
-    val state by vm.state.collectAsStateWithLifecycle()
-    val focus = LocalFocusManager.current
-    val focusRequester = remember { FocusRequester() }
-    // Not while a search loads: one restored after Android closed the app, say.
-    LaunchedEffect(Unit) { if (state.items.isEmpty() && !state.loading) focusRequester.requestFocus() }
-    val colors = MaterialTheme.colorScheme
-    val textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface)
-
-    BasicTextField(
-        value = state.query,
-        onValueChange = vm::onQueryChange,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(end = 12.dp)
-            .focusRequester(focusRequester)
-            .onFocusChanged { vm.onEditingChange(it.isFocused) }
-            // A hardware keyboard's Enter: search when it's let go. Searching when it's
-            // pressed moved the focus to the Back button, which then got the key's release
-            // as a click and closed search.
-            .onPreviewKeyEvent { event ->
-                if (event.key != Key.Enter && event.key != Key.NumPadEnter) return@onPreviewKeyEvent false
-                if (event.type == KeyEventType.KeyUp) {
-                    vm.search()
-                    focus.clearFocus()
-                }
-                true
-            },
-        singleLine = true,
-        textStyle = textStyle,
-        cursorBrush = SolidColor(colors.primary),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = {
-            vm.search()
-            focus.clearFocus()
-        }),
-        decorationBox = { field ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = SearchFieldHeight)
-                    .clip(CircleShape)
-                    // A faint grey like YouTube's (about 16% white on black), not Material's bright one.
-                    .background(pageTint(darkAlpha = 0.18f, lightAlpha = 0.06f))
-                    .padding(start = 16.dp, end = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                    if (state.query.isEmpty()) {
-                        Text("Search YouTube", style = textStyle, color = colors.onSurfaceVariant, maxLines = 1)
-                    }
-                    field()
-                }
-                if (state.query.isNotEmpty()) {
-                    // As tall as the box, so it doesn't make it grow when it appears.
-                    IconButton(
-                        onClick = {
-                            vm.onQueryChange("")
-                            focusRequester.requestFocus()
-                        },
-                        modifier = Modifier.size(SearchFieldHeight),
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(20.dp))
-                    }
-                }
-            }
-        },
-    )
-}
-
+/** A search's results, newest first, loading more as they're scrolled to the end; or why there are none. */
 @Composable
 private fun SearchResults(
     vm: SearchViewModel,
@@ -665,39 +465,29 @@ private fun SearchResults(
     modifier: Modifier,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val focus = LocalFocusManager.current
-
-    if (state.editing && state.query.isNotBlank() && state.suggestions.isNotEmpty()) {
-        Suggestions(state.suggestions, modifier) { picked ->
-            vm.searchFor(picked)
-            focus.clearFocus()
+    VideoGrid(modifier) { wide ->
+        val error = state.error
+        if (error != null && state.items.isEmpty()) {
+            fullWidthItem(key = "error") {
+                Text(
+                    error,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = if (wide) 0.dp else 16.dp, vertical = 16.dp).testTag(TAG_SEARCH_ERROR),
+                )
+            }
         }
-        return
-    }
-
-    Column(modifier) {
-        if (state.error != null && state.items.isEmpty()) {
-            Text(
-                state.error!!,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(16.dp).testTag(TAG_SEARCH_ERROR),
-            )
-        }
-
-        VideoGrid(Modifier.fillMaxSize()) { wide ->
-            videoItems(state.items, wide, onClick = onOpenVideo, onChannelClick = onOpenChannel)
-            if (state.items.isEmpty()) {
-                if (state.loading) {
-                    fullWidthItem {
-                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
+        videoItems(state.items, wide, onClick = onOpenVideo, onChannelClick = onOpenChannel)
+        if (state.items.isEmpty()) {
+            if (state.loading) {
+                fullWidthItem {
+                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
                     }
                 }
-            } else if (state.loading || state.canLoadMore) {
-                // At the bottom: the next page, or why it didn't load, with Try again.
-                loadMoreItem(state.loading, state.moreError, loaded = state.items.size, onLoadMore = vm::loadMore, inset = if (wide) 0.dp else 16.dp)
             }
+        } else if (state.loading || state.canLoadMore) {
+            // At the bottom: the next page, or why it didn't load, with Try again.
+            loadMoreItem(state.loading, state.moreError, loaded = state.items.size, onLoadMore = vm::loadMore, inset = if (wide) 0.dp else 16.dp)
         }
     }
 }

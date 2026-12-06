@@ -288,6 +288,7 @@ class WatchHistoryStore private constructor(context: Context) {
             // Not a history at all (damaged): keep a copy rather than overwrite it with a new one.
             Log.w(TAG, "History unreadable, kept as ${file.baseFile.name}.unreadable", e)
             runCatching { file.baseFile.copyTo(File(file.baseFile.path + ".unreadable"), overwrite = true) }
+                .onFailure { Log.w(TAG, "Couldn't keep the copy", it) }
             DecodedHistory(emptyMap(), relatedInline = false)
         }
     }

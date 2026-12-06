@@ -1,6 +1,5 @@
 package com.antenna.ui
 
-import android.os.Build
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.compose.foundation.background
@@ -27,10 +26,10 @@ import java.util.function.Consumer
 /**
  * The app's dialogs, as frosted glass rather than Material's flat grey: what's behind the card
  * shows through it, blurred, under the page's own colour and a white frost (strongest at the
- * top), inside a light rim. The blur is the system's (Android 12 and later), only behind the
- * card: its window is the card's size, as the app's dialog theme sets no minimum width. Where
- * there's no blur (older Android, battery saver, a phone that can't) the card is nearly solid,
- * so its text stays readable over busy thumbnails.
+ * top), inside a light rim. The blur is the system's, only behind the card: its window is the
+ * card's size, as the app's dialog theme sets no minimum width. Where there's no blur (battery
+ * saver, a phone that can't) the card is nearly solid, so its text stays readable over busy
+ * thumbnails.
  */
 @Composable
 internal fun FrostedDialog(
@@ -88,8 +87,7 @@ internal fun FrostedDialog(
  * where the view is the dialog window's, not the screen's.
  */
 @Composable
-private fun RoundBlurCorners() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+internal fun RoundBlurCorners() {
     val root = LocalView.current.rootView
     DisposableEffect(root) {
         val observer = root.viewTreeObserver
@@ -104,12 +102,11 @@ private fun RoundBlurCorners() {
 }
 
 /**
- * Whether windows can blur what's behind them, now: Android 12 or later, on a device that can,
- * while the system allows it (not in battery saver, say). Follows it when that changes.
+ * Whether windows can blur what's behind them, now: on a device that can, while the system
+ * allows it (not in battery saver, say). Follows it when that changes.
  */
 @Composable
-private fun windowBlurOn(): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+internal fun windowBlurOn(): Boolean {
     val context = LocalContext.current
     val windows = remember(context) { context.getSystemService(WindowManager::class.java) }
     var on by remember(windows) { mutableStateOf(windows.isCrossWindowBlurEnabled) }

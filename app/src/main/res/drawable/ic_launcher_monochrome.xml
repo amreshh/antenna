@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The launcher icon's monochrome layer, for themed icons (Android 13+): the TV from
+<!-- The launcher icon's monochrome layer, for themed icons: the TV from
      ic_launcher_foreground.xml as one shape, which the launcher colours. The screen, the
      knobs and the speaker grille are holes in the TV (evenOdd), the play button sits in the
      screen, and the antennas and signal arcs are lines. Same canvas and safe zone as the
