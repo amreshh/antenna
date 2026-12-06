@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -55,7 +54,7 @@ fun CleanupDialogs(vm: CleanupViewModel) {
     val context = LocalContext.current
     when (val s = state) {
         CleanupState.Idle -> Unit
-        is CleanupState.Checking -> AlertDialog(
+        is CleanupState.Checking -> FrostedDialog(
             onDismissRequest = {}, // only Cancel stops it
             title = { Text("Checking your channels") },
             text = {
@@ -98,7 +97,7 @@ private fun CleanupReview(s: CleanupState.Checked, onRemove: (Set<String>) -> Un
     val toRemove = candidates.filter { it.channel.url !in kept }
     val unknown = remember(s) { s.channels.filter { s.checks[it.url] is ChannelCheck.Unknown } }
 
-    AlertDialog(
+    FrostedDialog(
         onDismissRequest = onCancel,
         title = { Text(if (candidates.isEmpty()) "Nothing to remove" else "Remove ${toRemove.size} of ${s.channels.size} channels?") },
         text = {

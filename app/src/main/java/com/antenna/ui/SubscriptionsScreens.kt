@@ -3,10 +3,8 @@ package com.antenna.ui
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import com.antenna.data.OpenSource
 import com.antenna.data.SeenUploads
 import com.antenna.data.channelsWithNewUploads
 import com.antenna.data.newActivityOrder
@@ -50,8 +48,6 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,7 +60,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -191,7 +186,6 @@ fun FeedTab(
             onRefresh = vm::refresh, onOpenVideo = onOpenVideo, onOpenChannel = onOpenChannel,
             onVideoShown = vm::lengthWanted,
             more = more,
-            pickedChannel = selected,
             channel = selected?.let { url -> channels.firstOrNull { it.url == url } },
             onUnsubscribe = { channel ->
                 onSelect(null)
@@ -417,8 +411,6 @@ private fun FeedGrid(
     onOpenChannel: (Channel) -> Unit,
     onVideoShown: (VideoItem) -> Unit,
     more: ChannelVideos?,
-    /** The channel picked in the list (its url), or null for all of them. */
-    pickedChannel: String?,
     /** The picked channel, for the header above its videos. */
     channel: Channel?,
     onUnsubscribe: (Channel) -> Unit,
@@ -435,15 +427,14 @@ private fun FeedGrid(
             if (showShorts) {
                 ShortsGrid(Modifier.weight(1f)) {
                     feedStatus(state, inset = 0.dp)
-                    shortItems(shorts, onClick = { onOpenVideo(it, -1) }) // a grid of its own: not counted with the list's places
+                    shortItems(shorts, onClick = onOpenVideo)
                 }
             } else {
-                // A channel picked and stayed on: where you left off in it gets ready too, wherever it is.
-                VideoGrid(Modifier.weight(1f), preloadFrom = OpenSource.Subscriptions, videos = videos, pickedChannel = pickedChannel) { wide ->
+                VideoGrid(Modifier.weight(1f)) { wide ->
                     feedStatus(state, inset = if (wide) 0.dp else 16.dp)
                     videoItems(
                         videos, wide,
-                        onClick = { onOpenVideo(it, positionOf(videos, it)) },
+                        onClick = onOpenVideo,
                         onChannelClick = onOpenChannel,
                         onShown = onVideoShown,
                     )
@@ -459,7 +450,8 @@ private fun FeedGrid(
 
 /**
  * Above the picked channel's videos, like YouTube's: its picture and name, View channel, and
- * a Subscribed pill whose menu unsubscribes (after asking).
+ * the player's Subscribe button, on (the channel is one you subscribe to): tapping it
+ * unsubscribes, after asking.
  */
 @Composable
 private fun PickedChannelHeader(
@@ -468,7 +460,6 @@ private fun PickedChannelHeader(
     onUnsubscribe: (Channel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var menu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     Row(
         modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -485,32 +476,7 @@ private fun PickedChannelHeader(
                 Text("View channel", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Box {
-            Row(
-                Modifier
-                    .minimumInteractiveComponentSize() // a 48 dp touch target around the pill
-                    .height(36.dp)
-                    .clip(CircleShape)
-                    .background(pageTint(0.18f, 0.06f))
-                    .clickable(onClickLabel = "Show subscription options", role = Role.Button) { menu = true }
-                    .padding(start = 12.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(SubscribedIcon, contentDescription = null, modifier = Modifier.size(20.dp))
-                Text("Subscribed", style = MaterialTheme.typography.labelLarge)
-                Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(20.dp))
-            }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(
-                    text = { Text("Unsubscribe") },
-                    onClick = {
-                        menu = false
-                        confirm = true
-                    },
-                )
-            }
-        }
+        ToggleIcon(on = true, onToggle = { confirm = true }, icon = SubscribedIcon, label = "Subscribe")
     }
     if (confirm) ConfirmUnsubscribe(channel.name, onConfirm = { onUnsubscribe(channel) }, onDismiss = { confirm = false })
 }
@@ -521,7 +487,7 @@ private fun PickedChannelHeader(
  */
 @Composable
 internal fun ConfirmUnsubscribe(channelName: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    FrostedDialog(
         onDismissRequest = onDismiss,
         text = { Text("Unsubscribe from $channelName?") },
         confirmButton = {
