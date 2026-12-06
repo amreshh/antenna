@@ -5,10 +5,12 @@ import okhttp3.Response
 import okhttp3.Interceptor
 import okhttp3.Cache
 import android.app.Application
+import android.util.AtomicFile
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import com.antenna.data.Prefs
 import com.antenna.data.SubscriptionStore
 import com.antenna.data.WatchHistoryStore
 import com.antenna.data.WatchLaterStore
@@ -46,6 +48,10 @@ class App : Application(), SingletonImageLoader.Factory {
             WatchHistoryStore.get(this)
             SubscriptionStore.get(this)
             WatchLaterStore.get(this)
+            // What preloading, since taken out, left: its score, which named the videos you
+            // opened and which clearing the history no longer reaches, and its Settings switch.
+            AtomicFile(File(filesDir, "guesses.json")).delete()
+            Prefs(this).removeOld()
         }
     }
 

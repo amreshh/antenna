@@ -19,8 +19,8 @@
 -dontwarn javax.script.**
 -dontwarn jdk.dynalink.**
 
-# Release builds leave out Log.v and Log.d calls: those name videos and channels (what was
-# guessed, which channel's feed failed), for debugging, and logcat ends up in bug reports.
+# Release builds leave out Log.v and Log.d calls: those name channels (which channel's feed
+# failed), for debugging, and logcat ends up in bug reports.
 # Log.i, .w and .e stay (the smoke test reads the player's "Playing after" line).
 -assumenosideeffects class android.util.Log {
     public static int v(...);

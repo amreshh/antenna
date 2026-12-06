@@ -109,28 +109,6 @@
   feed and page both failed isn't sent to its (much bigger) page again for a day. The feed has
   no video lengths, so they're fetched from each channel's Videos tab (about 45 KB) only for
   videos on screen, once per channel, and kept with the feed.
-- **Likely videos start sooner:** most of the wait when a video starts is fetching its details
-  and links, so at the moments you're about to pick a video, it guesses the likeliest and
-  fetches their details, never any video:
-  - **when you stop scrolling a list** (For you, Subscriptions, search results, a channel's
-    page, Watch later, History) for a second: the videos on screen in the places you usually
-    tap there, as deep as your taps there go (4 to begin with, at most 6). With a channel
-    picked in the Subscriptions list, first where you left off in it (a video you started),
-    else the one after the last you finished, wherever it is in the list. Each list keeps its
-    own score: one where you keep stopping without opening any of them stops fetching;
-  - **when the app opens:** up to 3 (one you didn't finish, the newest in Watch later, the top
-    of For you, new uploads, and the next video of a channel you're working through in order),
-    ranked by which channels you watch at this time of day;
-  - **near the end of a video:** the top of its Up next list;
-  - **when For you loads afresh:** its top.
-
-  It keeps score at each moment on its own: every guess is checked against what you open,
-  kinds of guess and channels that keep missing go down, and a moment whose guesses aren't
-  opened fetches fewer, or none. It also notes how far down each list you tap: if you nearly
-  always take the first video in Up next, that's the one it guesses; if your taps in For you
-  spread over the top four, it guesses four (and ranks a place you often tap higher). It keeps guessing without fetching, and starts again once
-  they'd be right. Analytics shows how it's doing (Ready before you tapped), with how many of
-  the videos you opened were ready by where you opened them, and Settings turns it off.
 - **Watch later:** save any video from its ⋮ menu, or with the bookmark next to Subscribe on the one you're
   watching. The Watch later tab lists them, newest first; Remove watched clears the ones
   you've finished.
@@ -168,27 +146,29 @@
   months to 5 years), each with its reason, before removing anything. Untick a channel to keep
   it; channels that couldn't be checked are always kept. Once YouTube starts limiting requests,
   the rest aren't asked (they count as not checked).
-- **Analytics** tab: what your watch history says, worked out on the phone. A range at the top
-  (7 days, 30 days or all time) that every card follows, with what it covers; tiles for watch
-  time, videos, channels and your day streak (with the change on the days before, once the
-  history goes back that far); then the cards in sections. **Your viewing**: watch time in one
-  chart, by day from the first day watched in the range, with each day's time on its bar, the
-  busiest day, the daily average and the hour you usually watch; pinch to zoom in to the hours
-  of a few days or out to weeks, and drag to go back. Every other card follows the stretch the
-  chart shows, and Show all goes back to the whole range. Then sittings (how often you sit down to
-  watch, videos per sitting, what was actually played), how much you finish (one bar for the
-  whole), video length and how new videos were when you watched them. **What you watch**: top
-  channels and YouTube's categories (the top ones, See all for the rest), and what you hid
-  from For you, with Show again. **How you find videos**: where you open videos (For you,
-  Subscriptions, Up next, search…) and your subscriptions' share of your watch time, with the
-  channels you came back to without subscribing (Subscribe) and, once the history goes back
-  3 months, the subscriptions you haven't watched (Unsubscribe). **App**: what SponsorBlock
-  skipped for you, and how many of the videos you opened the app had ready (Ready before you
-  tapped), by kind of guess.
-  **Tap any row with a ›, or a bar of the chart,** to narrow the whole tab to its videos: a
-  day, an hour of a day, a channel, a category, a kind of skipped segment… Picks in different
-  cards combine. The bar at the top lists them (with Open channel for a channel); × or Back
-  takes one off.
+- **Analytics** tab: what your watch history says, worked out on the phone, in three parts:
+  Habits, Content and Discovery (it opens on the one you looked at last). At the top, a range
+  (7 days, 30 days or all time) that every card follows, and what the numbers cover.
+  **Habits**: your watch time, with its sittings, the daily average, the change on the days
+  before (once the history goes back that far), the busiest day and the hour you usually watch;
+  under it one chart, by day from the first day watched in the range, with a dashed line at the
+  daily average. Pinch to zoom in to the hours of a few days or out to weeks, drag to go back,
+  and hold a bar for its time. Every other card follows the stretch the chart shows, and Show
+  all goes back to the whole range. Then tiles for videos (with how many you finished),
+  channels, your day streak and sittings; how much you finish (a square for each video), video
+  length (watch time, and how much you finish, by length), how new videos were when you watched
+  them, sittings (videos per sitting, rewatched, what was actually played), and when you watch:
+  the hours of the week, brighter for more. **Content**: your top channels as tiles as big as
+  their watch time (tap one for its channel; See all lists them), YouTube's categories, your
+  subscriptions' share of your watch time, the channels you came back to without subscribing
+  (Subscribe), once the history goes back 3 months the subscriptions you haven't watched
+  (Unsubscribe), and what you hid from For you (Show again). **Discovery**: where you open
+  videos (For you, Subscriptions, Up next, search…), with the time each, and what SponsorBlock
+  skipped for you.
+  **Tap any row with a ›, a bar of the chart or an hour of the week** to narrow the whole tab
+  to its videos: a day, an hour, a channel (hold its tile), a category, a kind of skipped
+  segment… Picks in different cards combine. The bar at the top lists them (with Open channel
+  for a channel); × or Back takes one off.
 - **The watch log:** besides the history (how far into each video you got, and when you last
   watched it), the app records each stretch of watching: which part of the video played, when,
   and where you opened it from. A pause, a seek, a SponsorBlock skip or another video ends a
@@ -301,11 +281,11 @@ everything, and merging it releases exactly what it built and tested
 
 - **Pull requests** run these side by side:
   - **Unit tests** (`app/src/test`): For you's recommendations, the Analytics numbers and
-    picks, the watch time chart's bars, scale, labels and zooming, guessing which videos to
-    get ready and keeping score, links and the Takeout import, the Subscriptions feed's blue
-    dots and video lengths, counts, durations, speeds and error messages, which stream plays,
-    the seek bar's segment markers, and timing tests that build For you and Analytics from a
-    full history.
+    picks, the watch time chart's bars, scale, labels and zooming, the treemap, waffle and
+    heatmap behind the other charts, links and the Takeout
+    import, the Subscriptions feed's blue dots and video lengths, counts, durations, speeds
+    and error messages, which stream plays, the seek bar's segment markers, and timing tests
+    that build For you and Analytics from a full history.
   - **Code coverage** of those tests (JaCoCo, `./gradlew createDebugUnitTestCoverageReport`
     locally): how much of the app's code they run, in all and by package, whether that went
     up or down from the base branch (whose code is measured too), and how much of what the
@@ -410,8 +390,6 @@ app/src/main/java/com/antenna/
 ├── player/YoutubeDataSource.kt   fetches stream bytes the way YouTube expects (POST, rn, range, chunks)
 ├── player/SeekBarSegments.kt     draws the SponsorBlock segments on the seek bar
 ├── data/WatchStats.kt            the Analytics numbers, and narrowing them to what's picked
-├── data/Guesses.kt               guessing what you'll open next, and keeping score of the guesses
-├── data/Prefetcher.kt            fetches the likeliest guesses' details at the moments you pick
 ├── data/WatchLog.kt              each stretch of watching (the watch log), and sittings from it
 ├── sponsorblock/SponsorBlockClient.kt   segment lookup + skip reporting
 └── ui/                           Compose screens: search, subscriptions feed, channel list,
@@ -419,7 +397,12 @@ app/src/main/java/com/antenna/
                                   the player: PlayerViewModel.kt (playback, skip loop,
                                   Subscribe), PlayerScreen.kt (the screen, drawn over the tabs,
                                   and its ⚙ menu), MiniPlayer.kt (swiping it down into the mini
-                                  player), and WatchTimeChart.kt (Analytics' zoomable chart)
+                                  player), FrostedDialog.kt (the app's dialogs), and the
+                                  Analytics tab: AnalyticsScreen.kt (its parts, range and
+                                  picks), AnalyticsHabits/Content/Discovery.kt (their cards),
+                                  AnalyticsCharts.kt (treemap, waffle, rings, heatmap),
+                                  AnalyticsStyle.kt (its colours, type and cards) and
+                                  WatchTimeChart.kt (the zoomable chart)
 app/src/main/res/layout/exo_player_control_view.xml   the video's controls (Media3's layout,
                                   changed: the time and buttons in pills), sizes in values/dimens.xml
 art/logo.svg                      the logo; the launcher icon (res/drawable) is made from it
@@ -442,4 +425,7 @@ art/logo.svg                      the logo; the launcher icon (res/drawable) is 
 - Playing YouTube without ads breaks YouTube's Terms of Service, so this can't be published
   on the Google Play Store. It's for personal use, sideloading, or F-Droid-style distribution.
 - SponsorBlock data is CC BY-NC-SA 4.0 (non-commercial use only).
+- The Analytics tab's title and numbers are set in
+  [Space Grotesk](https://github.com/floriankarsten/space-grotesk), under the SIL Open Font
+  License 1.1 ([its license](docs/licenses/SpaceGrotesk-OFL.txt)).
 - Not affiliated with YouTube or Google.

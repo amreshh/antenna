@@ -1,5 +1,6 @@
 package com.antenna.ui
 
+import android.os.SystemClock
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDecay
@@ -12,12 +13,13 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
@@ -26,18 +28,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.antenna.data.formatWatchTime
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -93,19 +100,15 @@ internal fun barStart(hour: Long, step: Step): Long = when (step) {
 }
 
 /**
- * The top of the chart's scale: the smallest round amount at or above [maxMs], whose half is
- * round too (the line halfway up).
+ * The step between the chart's gridlines for bars up to [maxMs]: the smallest round amount
+ * that reaches above it in 4 steps or fewer.
  */
-internal fun scaleTop(maxMs: Long): Long {
+internal fun gridStep(maxMs: Long): Long {
     val minute = 60_000L
     val hour = 60 * minute
-    val tops = listOf(2, 4, 10, 20, 30, 40).map { it * minute } +
-        listOf(1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 30, 40, 50, 60, 80, 100, 120, 160, 200).map { it * hour }
-    return tops.firstOrNull { it >= maxMs } ?: run {
-        var top = tops.last()
-        while (top < maxMs) top *= 2
-        top
-    }
+    val steps = listOf(1, 2, 5, 10, 15, 20, 30).map { it * minute } + listOf(1, 2, 3, 4, 6, 8, 12, 24).map { it * hour }
+    fun fits(step: Long) = (maxMs + step - 1) / step <= 4
+    return steps.firstOrNull(::fits) ?: generateSequence(steps.last()) { it * 2 }.first(::fits)
 }
 
 /**
@@ -138,6 +141,22 @@ internal class TimeSeries(hourly: Map<Long, Long>) {
 
     /** Watch time per day, by epoch day. */
     val days: Map<Long, Long> get() = byDay
+
+    /** Watch time in the hours [from] to [to] (hour indexes, [to] not included): whole days at once. */
+    fun total(from: Long, to: Long): Long {
+        var sum = 0L
+        var h = from
+        while (h < to) {
+            if (Math.floorMod(h, 24L) == 0L && h + 24 <= to) {
+                sum += byDay[Math.floorDiv(h, 24L)] ?: 0L
+                h += 24
+            } else {
+                sum += byHour[h] ?: 0L
+                h++
+            }
+        }
+        return sum
+    }
 }
 
 /**
@@ -300,19 +319,22 @@ internal class TimeWindow(first: Double, last: Double) {
     }
 }
 
-/** A label along the bottom: [text] centred under the hour index [at] (a bar's middle). */
-internal data class Tick(val at: Double, val text: String)
+/**
+ * A label along the bottom: [text] centred under the hour index [at] (a bar's middle), and
+ * [sub] under it, for days when every day has one: the weekday over the day of the month.
+ */
+internal data class Tick(val at: Double, val text: String, val sub: String? = null)
 
 private val dayFormat = DateTimeFormatter.ofPattern("MMM d")
-private val weekdayFormat = DateTimeFormatter.ofPattern("EEE d")
+private val weekdayFormat = DateTimeFormatter.ofPattern("EEE")
 private val monthFormat = DateTimeFormatter.ofPattern("MMM")
 private val yearFormat = DateTimeFormatter.ofPattern("yyyy")
 
 /**
  * The labels under bars of [step] from [start] to [end] (hour indexes), at least [minGap] hours
- * apart: hours of the day ("6:00", with the date at midnight), days ("Mon 24" when every day
- * has one, else "Nov 24"), or the first of the months (with the year for January). Only those
- * whose spot is in view.
+ * apart: hours of the day ("6:00", with the date at midnight), days ("Mon" over "24" when every
+ * day has one, else "Nov 24"), or the first of the months (with the year for January). Only
+ * those whose spot is in view.
  */
 internal fun ticks(step: Step, start: Double, end: Double, minGap: Double): List<Tick> =
     allTicks(step, start, end, minGap).filter { it.at in start..end }
@@ -340,7 +362,10 @@ private fun allTicks(step: Step, start: Double, end: Double, minGap: Double): Li
                         else -> Math.floorMod(d, every.toLong()) == 0L
                     }
                 }
-                .map { d -> Tick(d * 24 + 12.0, date(d).format(if (every == 1) weekdayFormat else dayFormat)) }
+                .map { d ->
+                    if (every == 1) Tick(d * 24 + 12.0, date(d).format(weekdayFormat), date(d).dayOfMonth.toString())
+                    else Tick(d * 24 + 12.0, date(d).format(dayFormat))
+                }
         }
         else -> {
             // The first of every month, or of every few, at least minGap apart.
@@ -377,31 +402,37 @@ internal data class TimePick(val day: Long?, val hour: Int?) {
 
 /**
  * The chart: bars of watch time in [series] for what [window] shows, a day or an hour each, or a
- * week when zoomed far out, with what's picked ([picked]) standing out. The scale fits the
- * tallest bar in view, with its top labelled. Pinch to zoom, drag sideways to scroll (with a
- * fling), and tap a bar: [onTap] gets its [Step] and where it starts. Dragging up or down
- * scrolls the page, as usual. TalkBack can zoom and scroll with the chart's actions.
+ * week when zoomed far out. The busiest bar in view stands out, with its time over it; while
+ * something's [picked], what's picked stands out instead. Gridlines at round amounts, labelled
+ * on the left, and a dashed line at the average bar, counting up to [nowHour] (the end of this
+ * hour, an hour index), not the hours still to come. Pinch to zoom, drag sideways to scroll
+ * (with a fling), tap a bar: [onTap] gets its [Step] and where it starts. Holding a bar shows
+ * its date and time, and sliding along then shows the others'. Dragging up or down scrolls the
+ * page, as usual. TalkBack can zoom and scroll with the chart's actions.
  */
 @Composable
 internal fun WatchTimeChart(
     series: TimeSeries,
     window: TimeWindow,
     picked: TimePick,
+    nowHour: Long,
     onTap: (Step, Long) -> Unit,
     description: String,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val bar = colors.primary
-    val dim = bar.copy(alpha = 0.35f)
-    val grid = colors.outlineVariant
-    val ink = colors.onSurfaceVariant
-    val labelStyle = MaterialTheme.typography.labelSmall
-    val measurer = rememberTextMeasurer(cacheSize = 64)
+    val c = LocalAnalytics.current
+    val axisStyle = AnalyticsText.axis
+    val valueStyle = numberStyle(12.sp)
+    val tipTitle = AnalyticsText.caption.copy(fontWeight = FontWeight.SemiBold)
+    val tipText = AnalyticsText.caption
+    val measurer = rememberTextMeasurer(cacheSize = 96)
     val scope = rememberCoroutineScope()
     val decay = rememberSplineBasedDecay<Float>()
     val tap by rememberUpdatedState(onTap)
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    /** The bar held down, for its date and time: its step, and where it starts. */
+    var held by remember { mutableStateOf<Pair<Step, Long>?>(null) }
 
     Canvas(
         modifier
@@ -425,43 +456,73 @@ internal fun WatchTimeChart(
                     val gutter = AxisWidth.toPx()
                     val width = (size.width - gutter).coerceAtLeast(1f)
                     val slop = viewConfiguration.touchSlop
+                    val holdAt = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
                     val velocity = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
+                    fun barAt(x: Float): Pair<Step, Long> {
+                        val step = stepFor(window.span, width, MinSlot.toPx())
+                        val at = window.start + ((x - gutter) / width).coerceIn(0f, 1f) * window.span
+                        return step to barStart(floor(at).toLong(), step)
+                    }
                     var panning = false
                     var zooming = false
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val pressed = event.changes.filter { it.pressed }
-                        if (pressed.isEmpty()) break
-                        if (pressed.size > 1) {
-                            if (!zooming) window.stop() // the fingers take over from an animation
-                            zooming = true
-                            val focus = ((event.calculateCentroid(useCurrent = true).x - gutter) / width).coerceIn(0f, 1f)
-                            window.zoom(event.calculateZoom(), focus)
-                            window.pan(-event.calculatePan().x / width * window.span)
-                            event.changes.forEach { it.consume() }
-                            continue
-                        }
-                        val change = pressed.first()
-                        if (zooming) { // a finger still down after pinching: nothing more
-                            change.consume()
-                            continue
-                        }
-                        if (!panning) {
-                            val moved = change.position - down.position
-                            if (abs(moved.x) > slop && abs(moved.x) > abs(moved.y)) {
-                                panning = true
+                    var holding = false
+                    try {
+                        while (true) {
+                            val event = if (panning || zooming || holding) {
+                                awaitPointerEvent()
+                            } else {
+                                withTimeoutOrNull((holdAt - SystemClock.uptimeMillis()).coerceAtLeast(1L)) { awaitPointerEvent() }
+                            }
+                            if (event == null) {
+                                // Held still: the bar's date and time, while the finger stays down.
+                                holding = true
                                 window.stop()
-                            } else if (abs(moved.y) > slop) {
-                                return@awaitEachGesture // up or down: the page scrolls, and an animation goes on
+                                held = barAt(down.position.x)
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                continue
+                            }
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+                            if (holding) {
+                                // Sliding along shows the bars it passes; the page stays put.
+                                event.changes.forEach { it.consume() }
+                                held = barAt(pressed.first().position.x)
+                                continue
+                            }
+                            if (pressed.size > 1) {
+                                if (!zooming) window.stop() // the fingers take over from an animation
+                                zooming = true
+                                val focus = ((event.calculateCentroid(useCurrent = true).x - gutter) / width).coerceIn(0f, 1f)
+                                window.zoom(event.calculateZoom(), focus)
+                                window.pan(-event.calculatePan().x / width * window.span)
+                                event.changes.forEach { it.consume() }
+                                continue
+                            }
+                            val change = pressed.first()
+                            if (zooming) { // a finger still down after pinching: nothing more
+                                change.consume()
+                                continue
+                            }
+                            if (!panning) {
+                                val moved = change.position - down.position
+                                if (abs(moved.x) > slop && abs(moved.x) > abs(moved.y)) {
+                                    panning = true
+                                    window.stop()
+                                } else if (abs(moved.y) > slop) {
+                                    return@awaitEachGesture // up or down: the page scrolls, and an animation goes on
+                                }
+                            }
+                            if (panning) {
+                                window.pan(-(change.position.x - change.previousPosition.x) / width * window.span)
+                                velocity.addPosition(change.uptimeMillis, change.position)
+                                change.consume()
                             }
                         }
-                        if (panning) {
-                            window.pan(-(change.position.x - change.previousPosition.x) / width * window.span)
-                            velocity.addPosition(change.uptimeMillis, change.position)
-                            change.consume()
-                        }
+                    } finally {
+                        held = null
                     }
                     when {
+                        holding -> Unit // shown while held: no tap
                         panning -> {
                             val perPx = window.span / width
                             window.flinging(
@@ -477,9 +538,8 @@ internal fun WatchTimeChart(
                         }
                         !zooming -> {
                             window.stop()
-                            val step = stepFor(window.span, width, MinSlot.toPx())
-                            val at = window.start + ((down.position.x - gutter) / width).coerceIn(0f, 1f) * window.span
-                            tap(step, barStart(floor(at).toLong(), step))
+                            val (step, start) = barAt(down.position.x)
+                            tap(step, start)
                         }
                     }
                 }
@@ -494,68 +554,142 @@ internal fun WatchTimeChart(
         val step = stepFor(window.span, plotWidth, MinSlot.toPx())
         val pxPerHour = plotWidth / window.span.toFloat()
         val slot = pxPerHour * step.hours
-        val gap = min(2.dp.toPx(), slot / 3)
-        // Narrow slots: the whole slot but a gap. Wide ones (a few days): about two thirds, so few bars don't look like blocks.
-        val barWidth = min(slot - gap, max(24.dp.toPx(), slot * 0.62f)).coerceIn(1f, 56.dp.toPx())
-        val radius = min(4.dp.toPx(), barWidth / 2)
+        // About a sixth of each slot between bars; never more than the handoff's 36 dp wide.
+        val gap = (slot / 6).coerceIn(min(1.dp.toPx(), slot / 3), 10.dp.toPx())
+        val barWidth = (slot - gap).coerceIn(1f, MaxBarWidth.toPx())
         fun x(hour: Double) = plotLeft + ((hour - window.start) * pxPerHour).toFloat()
 
-        // The bars in view (and the ones cut off at the edges).
+        // The bars in view (and the ones cut off at the edges), and the tallest of them.
         val bars = ArrayList<Long>()
         var b = barStart(floor(window.start).toLong(), step)
         while (b < window.end) {
             bars += b
             b = barStart(b + step.hours, step) // weeks: always the next Monday
         }
-        val most = bars.maxOfOrNull { series.value(step, it) } ?: 0L
-        val scale = scaleTop(most.coerceAtLeast(1))
-
-        // The scale: hairlines at the top and halfway up, labelled in the gutter on the left, and 0 at the bottom.
-        listOf(top to scale, top + plotHeight / 2 to scale / 2, plotBottom to 0L).forEach { (y, ms) ->
-            if (ms > 0) drawLine(grid.copy(alpha = 0.5f), Offset(plotLeft, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
-            val label = measurer.measure(formatScale(ms), labelStyle)
-            drawText(label, ink, Offset(plotLeft - label.size.width - 6.dp.toPx(), y - label.size.height / 2))
+        val values = bars.map { series.value(step, it) }
+        val most = values.maxOrNull() ?: 0L
+        val busiest = if (most > 0) values.indexOf(most) else -1
+        val gridStep = gridStep(most.coerceAtLeast(1))
+        val scale = max(1L, (most + gridStep - 1) / gridStep) * gridStep
+        fun y(ms: Long) = plotBottom - plotHeight * ms.toFloat() / scale
+        fun gutterLabel(text: String, centreY: Float) {
+            val label = measurer.measure(text, axisStyle)
+            drawText(label, c.textFaint, Offset(plotLeft - label.size.width - 8.dp.toPx(), centreY - label.size.height / 2))
         }
 
-        // Rounded at the top only: the round bottom is drawn below the baseline, and cut off.
-        clipRect(plotLeft, 0f, size.width, plotBottom) {
-            bars.forEach { start ->
-                val value = series.value(step, start)
-                if (value <= 0) return@forEach
+        // Gridlines at every step below the top of the scale (at it too, if there's no other),
+        // labelled in the gutter, and 0 at the baseline.
+        var g = gridStep
+        while (g < scale || g == gridStep) {
+            drawLine(c.border, Offset(plotLeft, y(g)), Offset(size.width, y(g)), strokeWidth = 1.dp.toPx())
+            gutterLabel(formatScale(g), y(g))
+            g += gridStep
+        }
+        gutterLabel("0", plotBottom)
+
+        // The bars, on the baseline: the busiest (or what's picked) in full, the rest fainter.
+        clipRect(plotLeft, 0f, size.width, size.height) {
+            bars.forEachIndexed { i, start ->
+                val value = values[i]
+                if (value <= 0) return@forEachIndexed
                 val h = (plotHeight * value / scale).coerceAtLeast(2.dp.toPx())
-                val left = x(start.toDouble()) + (slot - barWidth) / 2
-                drawRoundRect(
-                    if (!picked.any || picked.includes(step, start)) bar else dim,
-                    topLeft = Offset(left, plotBottom - h),
-                    size = Size(barWidth, h + radius),
-                    cornerRadius = CornerRadius(radius),
-                )
-                // Its value above it, when there's room (a few days, or hours zoomed in).
-                if (slot < MinLabelSlot.toPx()) return@forEach
-                val text = measurer.measure(formatWatchTime(value), labelStyle)
-                if (text.size.width <= slot - 4.dp.toPx()) {
-                    val labelLeft = x(start.toDouble()) + (slot - text.size.width) / 2
-                    if (labelLeft >= plotLeft && labelLeft + text.size.width <= size.width) {
-                        drawText(text, ink, Offset(labelLeft, (plotBottom - h - text.size.height - 2.dp.toPx()).coerceAtLeast(0f)))
-                    }
+                val alpha = when {
+                    picked.any -> if (picked.includes(step, start)) 1f else 0.3f
+                    i == busiest -> 1f
+                    else -> 0.55f
                 }
+                val left = x(start.toDouble()) + (slot - barWidth) / 2
+                drawPath(barPath(left, plotBottom - h, barWidth, h, 6.dp.toPx(), 2.dp.toPx()), c.accent.copy(alpha = alpha))
             }
         }
-        drawLine(grid, Offset(plotLeft, plotBottom), Offset(size.width, plotBottom), strokeWidth = 1.dp.toPx())
+        drawLine(c.axis, Offset(plotLeft, plotBottom), Offset(size.width, plotBottom), strokeWidth = 1.dp.toPx())
 
-        // The labels along the bottom, as many as fit: never cut off at the edges.
+        // The average bar, from the first hour anything could have been watched to now.
+        val firstHour = max(window.first.roundToLong(), (series.firstDay ?: Long.MAX_VALUE / 48) * 24)
+        val from = max(bars.firstOrNull() ?: 0L, firstHour)
+        val to = min(bars.lastOrNull()?.let { barStart(it + step.hours, step) } ?: 0L, min(window.last.roundToLong(), nowHour))
+        if (to - from >= step.hours) {
+            val average = series.total(from, to) * step.hours / (to - from)
+            if (average > 0) {
+                val ay = y(average)
+                drawLine(
+                    c.textSecondary.copy(alpha = 0.55f),
+                    Offset(plotLeft, ay),
+                    Offset(size.width, ay),
+                    strokeWidth = 1.5.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())),
+                )
+                val label = measurer.measure("avg ${compactTime(average)}", axisStyle)
+                val lx = size.width - label.size.width - 4.dp.toPx()
+                val ly = ay - label.size.height - 2.dp.toPx()
+                drawRect(c.surface, Offset(lx - 4.dp.toPx(), ly), Size(label.size.width + 8.dp.toPx(), label.size.height.toFloat()))
+                drawText(label, c.textSecondary, Offset(lx, ly))
+            }
+        }
+
+        // The time over the busiest bar, or over the one bar picked.
+        val pickedBars = if (picked.any) bars.indices.filter { picked.includes(step, bars[it]) && values[it] > 0 } else emptyList()
+        val labelled = if (picked.any) pickedBars.singleOrNull() else busiest.takeIf { it >= 0 }
+        labelled?.let { i ->
+            val text = measurer.measure(compactTime(values[i]), valueStyle)
+            val centre = x(bars[i].toDouble()) + slot / 2
+            val lx = (centre - text.size.width / 2).coerceIn(plotLeft, size.width - text.size.width)
+            val ly = (y(values[i]) - text.size.height - 6.dp.toPx()).coerceAtLeast(0f)
+            // On the card's colour, so a gridline doesn't run through it.
+            drawRect(c.surface, Offset(lx - 4.dp.toPx(), ly), Size(text.size.width + 8.dp.toPx(), text.size.height.toFloat()))
+            drawText(text, c.text, Offset(lx, ly))
+        }
+
+        // The labels along the bottom, as many as fit, never cut off at the edges: a day's
+        // weekday over its day of the month when every day has one.
         val minGap = LabelGap.toPx() / pxPerHour
         ticks(step, window.start, window.end, minGap.toDouble()).forEach { tick ->
-            val text = measurer.measure(tick.text, labelStyle)
+            val text = measurer.measure(tick.text, axisStyle)
             val left = x(tick.at) - text.size.width / 2
-            if (left >= plotLeft && left + text.size.width <= size.width) {
-                drawText(text, ink, Offset(left, plotBottom + 4.dp.toPx()))
+            if (left < plotLeft || left + text.size.width > size.width) return@forEach
+            val labelTop = plotBottom + 6.dp.toPx()
+            drawText(text, c.textFaint, Offset(left, labelTop))
+            tick.sub?.let { sub ->
+                val second = measurer.measure(sub, axisStyle)
+                drawText(second, c.textMuted, Offset(x(tick.at) - second.size.width / 2, labelTop + text.size.height))
             }
+        }
+
+        // The bar held down: its date and time over it.
+        held?.let { (heldStep, start) ->
+            val value = series.value(heldStep, start)
+            val first = measurer.measure(barTitle(heldStep, start), tipTitle)
+            val second = measurer.measure(if (value > 0) formatWatchTime(value) else "Nothing watched", tipText)
+            val pad = 8.dp.toPx()
+            val w = max(first.size.width, second.size.width) + 2 * pad
+            val h = first.size.height + second.size.height + 2 * pad
+            val centre = x(start.toDouble()) + heldStep.hours * pxPerHour / 2
+            val barTop = if (value > 0) y(value) else plotBottom
+            val bx = (centre - w / 2).coerceIn(0f, max(0f, size.width - w))
+            val by = (barTop - h - 8.dp.toPx()).coerceAtLeast(0f)
+            drawRoundRect(c.text, Offset(bx, by), Size(w, h), CornerRadius(8.dp.toPx()))
+            drawText(first, c.surface, Offset(bx + pad, by + pad))
+            drawText(second, c.surface, Offset(bx + pad, by + pad + first.size.height))
         }
     }
 }
 
-/** "2 h", "30 min", "0": a mark on the scale (the scale's round amounts, so its half is round too). */
+private val tipDay = DateTimeFormatter.ofPattern("EEE, MMM d")
+
+/** What a bar is, over its time when held: "Fri, Nov 27", "Fri, Nov 27, 21:00–22:00", "Week of Nov 23". */
+private fun barTitle(step: Step, start: Long): String {
+    val day = LocalDate.ofEpochDay(Math.floorDiv(start, 24L))
+    return when (step) {
+        Step.Hour -> {
+            val hour = Math.floorMod(start, 24L).toInt()
+            "${day.format(tipDay)}, $hour:00–${(hour + 1) % 24}:00"
+        }
+        Step.Day -> day.format(tipDay)
+        Step.Week -> "Week of ${day.format(dayFormat)}"
+    }
+}
+
+/** "2 h", "30 min", "0": a gridline's amount. */
 private fun formatScale(ms: Long): String {
     val minutes = ms / 60_000
     return when {
@@ -566,14 +700,14 @@ private fun formatScale(ms: Long): String {
     }
 }
 
-/** The plot, the room above it for the tallest bar's value, below it for the dates, and on its left for the scale. */
-private val ChartHeight = 200.dp
+/** The plot (200 dp), the room above it for the busiest bar's time, below it for the dates (two lines), and on its left for the scale. */
 private val TopBand = 20.dp
-private val LabelBand = 20.dp
-private val AxisWidth = 44.dp
+private val LabelBand = 34.dp
+private val ChartHeight = 200.dp + TopBand + LabelBand
+private val AxisWidth = 48.dp
 
-/** Bars narrower than this have no room for their value above them (the shortest, "5 min", is about this wide). */
-private val MinLabelSlot = 28.dp
+/** The widest a bar gets, a few days zoomed in. */
+private val MaxBarWidth = 36.dp
 
 /** Labels along the bottom are at least this far apart (centre to centre). */
-private val LabelGap = 56.dp
+private val LabelGap = 36.dp

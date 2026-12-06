@@ -41,7 +41,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.antenna.data.OpenSource
-import com.antenna.data.Prefetcher
 import com.antenna.data.clearWatched
 import com.antenna.data.videoIdOf
 import com.antenna.data.watchUrl
@@ -54,7 +53,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -157,7 +155,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             AntennaTheme {
-                val dock = remember { MiniPlayerDock(isOpen = { player.currentUrl != null }, isFullSize = { player.expanded }) }
+                val dock = remember { MiniPlayerDock { player.currentUrl != null } }
                 val config = LocalConfiguration.current
                 // A phone on its side has no room for anything but the video. A tablet held
                 // sideways does, so only go fullscreen there when asked to.
@@ -226,12 +224,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge() // the status bar icons follow dark mode
     }
 
-    override fun onStart() {
-        super.onStart()
-        // Get the videos you're likely to open ready (it decides whether that's worth it).
-        Prefetcher.get(this).onAppOpened()
-    }
-
     override fun onStop() {
         super.onStop()
         player.onStop(changingConfigurations = isChangingConfigurations)
@@ -283,9 +275,9 @@ internal val ChannelSaver = listSaver<Channel?, String?>(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(onOpenVideo: (VideoItem, OpenSource, Int) -> Unit, channel: Channel?, onChannelChange: (Channel?) -> Unit) {
+fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, channel: Channel?, onChannelChange: (Channel?) -> Unit) {
     /** Opens a video, noting where from (the watch log's "Where you open videos"). */
-    fun openFrom(source: OpenSource): OpenVideo = { video, position -> onOpenVideo(video, source, position) }
+    fun openFrom(source: OpenSource): OpenVideo = { video -> onOpenVideo(video, source) }
     var tab by rememberSaveable { mutableStateOf(Tab.ForYou) }
     var overlay by rememberSaveable { mutableStateOf<Overlay?>(null) }
     /** Search (the magnifier in the top bar): shown in place of the current tab. */
@@ -360,13 +352,13 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource, Int) -> Unit, channel: Chann
     BackHandler(enabled = searching) { closeSearch() }
 
     if (confirmClearHistory) {
-        AlertDialog(
+        FrostedDialog(
             onDismissRequest = { confirmClearHistory = false },
             title = { Text("Clear watch history?") },
             text = { Text("This also resets your For you recommendations.") },
             confirmButton = {
                 TextButton(onClick = {
-                    clearWatched(context) // and what else was recorded about it (the watch log, the app's guesses)
+                    clearWatched(context) // and what else was recorded about it (the watch log)
                     confirmClearHistory = false
                 }) { Text("Clear") }
             },
@@ -395,7 +387,7 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource, Int) -> Unit, channel: Chann
                         AntennaLogo(onClick = { tab = Tab.ForYou })
                         // The other tabs say what they are with their lists; Analytics is a page of its own.
                         if (tab == Tab.Analytics) {
-                            Text("Analytics", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 12.dp))
+                            Text("Analytics", style = AnalyticsText.pageTitle, modifier = Modifier.padding(start = 12.dp))
                         }
                     }
                 },
@@ -692,8 +684,8 @@ private fun SearchResults(
             )
         }
 
-        VideoGrid(Modifier.fillMaxSize(), preloadFrom = OpenSource.Search, videos = state.items) { wide ->
-            videoItems(state.items, wide, onClick = { onOpenVideo(it, positionOf(state.items, it)) }, onChannelClick = onOpenChannel)
+        VideoGrid(Modifier.fillMaxSize()) { wide ->
+            videoItems(state.items, wide, onClick = onOpenVideo, onChannelClick = onOpenChannel)
             if (state.items.isEmpty()) {
                 if (state.loading) {
                     fullWidthItem {

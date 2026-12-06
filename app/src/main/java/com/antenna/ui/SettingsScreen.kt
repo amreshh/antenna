@@ -53,7 +53,6 @@ fun SettingsScreen(onBack: () -> Unit) {
     var maxHeightMetered by remember { mutableIntStateOf(prefs.maxHeightMetered) }
     var hideWatched by remember { mutableStateOf(prefs.hideWatched) }
     var reportSkips by remember { mutableStateOf(prefs.reportSkips) }
-    var prefetch by remember { mutableStateOf(prefs.prefetch) }
 
     Scaffold(
         topBar = {
@@ -102,23 +101,6 @@ fun SettingsScreen(onBack: () -> Unit) {
                     prefs.hideWatched = hideWatched
                 }) {
                     Switch(checked = hideWatched, onCheckedChange = null)
-                }
-            }
-
-            item { Header("Starting videos") }
-            item {
-                SettingRow(
-                    "Get likely videos ready",
-                    detail = "When you're about to pick a video (the app opening, a video ending, a channel " +
-                        "picked, For you loading), it fetches the details of the likeliest, so they start " +
-                        "sooner: a few small requests, never any video. It fetches fewer, or none, where its " +
-                        "guesses aren't opened. Analytics shows how it's doing.",
-                    onClick = {
-                        prefetch = !prefetch
-                        prefs.prefetch = prefetch
-                    },
-                ) {
-                    Switch(checked = prefetch, onCheckedChange = null)
                 }
             }
 

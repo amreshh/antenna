@@ -32,7 +32,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.antenna.data.Channel
-import com.antenna.data.OpenSource
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -79,11 +78,7 @@ fun ChannelScreen(
         },
         bottomBar = bottomBar,
     ) { padding ->
-        VideoGrid(
-            Modifier.padding(padding).fillMaxSize(),
-            preloadFrom = OpenSource.Channel,
-            videos = if (current) state.items else emptyList(),
-        ) { wide ->
+        VideoGrid(Modifier.padding(padding).fillMaxSize()) { wide ->
             fullWidthItem(key = "header") {
                 ChannelHeader(
                     shown,
@@ -109,7 +104,7 @@ fun ChannelScreen(
                 }
             }
 
-            videoItems(state.items, wide, onClick = { onOpenVideo(it, positionOf(state.items, it)) })
+            videoItems(state.items, wide, onClick = onOpenVideo)
 
             if (state.items.isEmpty()) {
                 if (state.loading) {
