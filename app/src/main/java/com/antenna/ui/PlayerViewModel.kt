@@ -29,7 +29,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.antenna.App
 import com.antenna.data.Channel
 import com.antenna.data.OpenSource
-import com.antenna.data.Prefetcher
 import com.antenna.data.Prefs
 import com.antenna.data.SubscriptionStore
 import com.antenna.data.WatchLogStore
@@ -77,9 +76,6 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         /** Resume only if you got past this point and aren't basically finished. */
         const val RESUME_MIN_MS = 10_000L
 
-        /** A long video's end, for guessing what's next: its last 10 minutes at most. */
-        const val ENDING_MS = 10 * 60_000L
-
         // Kept when Android ends the app in the background, so it comes back on the same video.
         const val STATE_URL = "player_url"
         const val STATE_BACK_STACK = "player_back_stack"
@@ -110,7 +106,6 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private val history = WatchHistoryStore.get(app)
     private val watchLater = WatchLaterStore.get(app)
     private val sponsorBlock = SponsorBlockClient(App.http)
-    private val prefetcher = Prefetcher.get(app)
     private val watchLog = WatchLogStore.get(app)
     private val connectivity = Connectivity.get(app)
 
@@ -194,9 +189,6 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private var currentVideo: VideoItem? = null
     private var currentInfo: StreamInfo? = null
 
-    /** The open video's Up next list, and whether Prefetcher has heard it's near its end (once a video). */
-    private var upNext: List<VideoItem> = emptyList()
-    private var endingGuessed = false
     private var segments: List<Segment> = emptyList()
     private val allowed = mutableSetOf<String>()       // segments the user chose to watch
     private val reported = mutableSetOf<String>()      // skips already reported to SponsorBlock
@@ -305,36 +297,36 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     // --- Opening and closing ---------------------------------------------------------
 
     /**
-     * A video tapped in a list ([source], at [position] in it): it replaces whatever is
-     * playing, and Back minimizes it. If it can't be played, what the list said about it
-     * (its title, channel and thumbnail) still shows.
+     * A video tapped in a list ([source]): it replaces whatever is playing, and Back minimizes
+     * it. If it can't be played, what the list said about it (its title, channel and
+     * thumbnail) still shows.
      */
-    fun open(video: VideoItem, source: OpenSource, position: Int = -1) = open(video.url, source, position, video)
+    fun open(video: VideoItem, source: OpenSource) = open(video.url, source, video)
 
     /**
      * Opens the video at [url]: a link from another app has only that, a list also its
      * [video]. At [startMs] when the link has a time (t=754), or else where you left off.
      */
-    fun open(url: String, source: OpenSource, position: Int = -1, video: VideoItem? = null, startMs: Long? = null) {
+    fun open(url: String, source: OpenSource, video: VideoItem? = null, startMs: Long? = null) {
         if (url.sameVideoAs(currentUrl)) {
             startMs?.let(::playFrom)
             expand()
             return
         }
         backStack.clear()
-        opened(url, source, position)
+        opened(url, source)
         show(url, addToBackStack = false, video = video, startMs = startMs)
         expand()
     }
 
     /**
-     * A video in Up next (at [position] in it, [video] as the list has it), a link from another
-     * app, or another video linked in the description ([source]): the video that's playing
-     * goes on the back stack, so Back returns to it.
+     * A video in Up next ([video] as the list has it), a link from another app, or another
+     * video linked in the description ([source]): the video that's playing goes on the back
+     * stack, so Back returns to it.
      */
-    fun openLink(url: String, source: OpenSource, position: Int = -1, video: VideoItem? = null, startMs: Long? = null) {
+    fun openLink(url: String, source: OpenSource, video: VideoItem? = null, startMs: Long? = null) {
         if (!url.sameVideoAs(currentUrl)) {
-            opened(url, source, position)
+            opened(url, source)
             show(url, addToBackStack = true, video = video, startMs = startMs)
         } else {
             startMs?.let(::playFrom)
@@ -348,10 +340,9 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         player.play()
     }
 
-    /** You opened [url] from [source], at [position] in its list (not Back to it): for the watch log, and the app's guesses. */
-    private fun opened(url: String, source: OpenSource, position: Int) {
+    /** You opened [url] from [source] (not Back to it): for the watch log. */
+    private fun opened(url: String, source: OpenSource) {
         videoIdOf(url)?.let { sources[it] = source }
-        prefetcher.onVideoOpened(url, source, position) // was it one the app guessed you'd open, and how far down its list?
     }
 
     /** A stretch of watching starts, at [at] in the video. */
@@ -617,8 +608,6 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         currentUrl = url
         currentVideo = null
         currentInfo = null
-        upNext = emptyList()
-        endingGuessed = false
         qualities = emptyList()
         chosenQuality = null // each video starts on Auto
         refreshJob?.cancel()
@@ -659,7 +648,6 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 val video = info.toVideoItem()
                 val related = info.relatedItems.filterIsInstance<StreamInfoItem>().map { it.toVideoItem() }
                 currentVideo = video
-                upNext = related
 
                 // Resume where you left off, unless you'd basically finished it.
                 history.awaitLoaded()
@@ -744,7 +732,6 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private fun logStart() {
         if (!timingStart || preparedAt < openedAt) return // not yet this video's streams
         timingStart = false
-        currentUrl?.let { prefetcher.onVideoStarted(it, detailsMs = preparedAt - openedAt) }
         val now = SystemClock.elapsedRealtime()
         val firstFrame = if (firstFrameAt > 0) "${firstFrameAt - openedAt} ms" else "none"
         val format = exoPlayer?.videoFormat
@@ -789,27 +776,11 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         launch {
             while (true) {
                 delay(5_000)
-                if (isPlaying) {
-                    saveProgress()
-                    guessWhatsNext()
-                }
+                if (isPlaying) saveProgress()
                 // The stretch so far, kept in case the app is closed before it ends.
                 span?.let { s -> exoPlayer?.let { watchLog.checkpoint(s.copy(toMs = it.currentPosition)) } }
             }
         }
-    }
-
-    /**
-     * Near the end of the video (its last fifth, or its last 10 minutes if that's less), you're
-     * about to pick what's next, likely from its Up next list: Prefetcher guesses, once a video.
-     */
-    private fun guessWhatsNext() {
-        val player = exoPlayer ?: return
-        val duration = player.duration
-        if (endingGuessed || upNext.isEmpty() || duration == C.TIME_UNSET || duration <= 0 || player.isCurrentMediaItemLive) return
-        if (duration - player.currentPosition > minOf(duration / 5, ENDING_MS)) return
-        endingGuessed = true
-        prefetcher.onVideoEnding(upNext)
     }
 
     /** Checks the playhead a few times a second and jumps over sponsor segments. */

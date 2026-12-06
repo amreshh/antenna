@@ -36,15 +36,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import com.antenna.data.OpenSource
 import com.antenna.data.Channel
 import com.antenna.data.FeedRepository
 import com.antenna.data.ForYouFeedbackStore
-import com.antenna.data.GuessReason
 import com.antenna.data.HiddenChannel
 import com.antenna.data.NotInterested
 import com.antenna.data.Outcome
-import com.antenna.data.Prefetcher
 import com.antenna.data.Recommendations
 import com.antenna.data.Recommender
 import com.antenna.data.ShownInForYou
@@ -73,7 +70,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -97,10 +93,6 @@ class ForYouViewModel(app: Application) : AndroidViewModel(app) {
     /** When the tab went off the screen (another tab, or another app); 0 while it's on. */
     private var awaySince = 0L
 
-    /** The list loaded afresh: Prefetcher guesses from its top once it's built. (Not as the app starts: it guesses then anyway.) */
-    @Volatile
-    private var guessOnLoad = false
-
     /** What the list is built from, passed on only when that changes the list ([sameForRecommendations]). */
     private val inputs = combine(load, history.entries, watchLog.spans) { l, h, spans ->
         l?.let { ListInputs(h, Recommender.outcomes(h, spans, System.currentTimeMillis()), it) }
@@ -117,15 +109,6 @@ class ForYouViewModel(app: Application) : AndroidViewModel(app) {
                 built.copy(videos = built.videos.withAvatars(it.history, channels))
             }
         }
-            // What's at the top is what you're likely to tap: guesses for Prefetcher.
-            .onEach { built ->
-                val list = built?.videos ?: return@onEach
-                Prefetcher.get(app).shows(GuessReason.ForYou, list)
-                if (guessOnLoad) {
-                    guessOnLoad = false
-                    Prefetcher.get(app).onForYouLoaded(list)
-                }
-            }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -152,7 +135,7 @@ class ForYouViewModel(app: Application) : AndroidViewModel(app) {
             history.awaitLoaded()
             watchLog.awaitLoaded()
             shownStore.awaitLoaded()
-            reload(guess = false)
+            reload()
             history.entries.first { it.isNotEmpty() }
             fetchChannelUploads()
         }
@@ -164,12 +147,11 @@ class ForYouViewModel(app: Application) : AndroidViewModel(app) {
         fetchChannelUploads()
     }
 
-    /** A new shuffle, with what you've passed over so far counting against it; [guess]: and Prefetcher guesses from its top. */
-    private fun reload(guess: Boolean = true) {
+    /** A new shuffle, with what you've passed over so far counting against it. */
+    private fun reload() {
         moreJob?.cancel()
         _more.value = MorePages()
         emptyPages = 0
-        guessOnLoad = guess
         load.value = ListLoad(seed = System.currentTimeMillis(), shown = shownStore.counts())
     }
 
@@ -414,11 +396,11 @@ fun ForYouTab(
                         "The more you watch, the better it gets.",
                 )
             } else {
-                VideoGrid(Modifier.fillMaxSize(), preloadFrom = OpenSource.ForYou, videos = items) { wide ->
+                VideoGrid(Modifier.fillMaxSize()) { wide ->
                     videoItems(
                         items,
                         wide,
-                        onClick = { onOpenVideo(it, positionOf(items, it)) },
+                        onClick = onOpenVideo,
                         onChannelClick = onOpenChannel,
                         onShown = vm::onShown,
                         moreOptions = moreOptions,
@@ -449,11 +431,11 @@ fun WatchLaterTab(onOpenVideo: OpenVideo, modifier: Modifier = Modifier) {
         )
         return
     }
-    VideoGrid(modifier, preloadFrom = OpenSource.WatchLater, videos = videos) { wide ->
+    VideoGrid(modifier) { wide ->
         videoItems(
             videos,
             wide,
-            onClick = { onOpenVideo(it, positionOf(videos, it)) },
+            onClick = onOpenVideo,
             trailing = { video ->
                 IconButton(onClick = { store.remove(video.url) }) {
                     Icon(Icons.Default.Close, contentDescription = "Remove from Watch later")
@@ -480,14 +462,14 @@ fun HistoryTab(onOpenVideo: OpenVideo, onOpenChannel: (Channel) -> Unit, modifie
     }
     // Videos watched before the history kept avatars get theirs from elsewhere (withAvatars).
     val videos = remember(sorted, subscribed) { sorted.map { it.video }.withAvatars(entries, subscribed) }
-    VideoGrid(modifier, preloadFrom = OpenSource.History, videos = videos) { wide ->
+    VideoGrid(modifier) { wide ->
         videoItems(
             videos,
             wide,
-            onClick = { onOpenVideo(it, positionOf(videos, it)) },
+            onClick = onOpenVideo,
             onChannelClick = onOpenChannel,
             trailing = { video ->
-                // With what else was recorded about it (the watch log, the app's guesses).
+                // With what else was recorded about it (the watch log).
                 IconButton(onClick = { forgetWatched(context, video.url) }) {
                     Icon(Icons.Default.Close, contentDescription = "Remove from history")
                 }

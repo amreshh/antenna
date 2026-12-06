@@ -3,12 +3,7 @@ package com.antenna.data
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import android.util.Log
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.InfoItem
@@ -153,52 +148,13 @@ object YouTubeRepository {
      */
     suspend fun details(url: String, fresh: Boolean = false): VideoDetails {
         val id = videoIdOf(url)
-        if (!fresh && id != null) {
-            kept(id)?.let { return it }
-            // Being fetched ahead (a guess, see prefetch): wait for that rather than fetch it twice.
-            synchronized(recentInfo) { fetching[id] }?.let { ahead ->
-                try {
-                    return ahead.await()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // that one failed: try again below
-                }
-            }
-        }
+        if (!fresh && id != null) kept(id)?.let { return it }
         return withContext(Dispatchers.IO) { fetchInfo(url, id) }
-    }
-
-    /**
-     * Fetches a video's details before it's opened (Prefetcher's guesses), kept like any
-     * other's. [details] waits for one that's still on its way.
-     */
-    suspend fun prefetch(url: String) {
-        val id = videoIdOf(url) ?: return
-        val job = synchronized(recentInfo) {
-            if (kept(id) != null) return
-            fetching[id] ?: ahead.async { fetchInfo(url, id) }.also { fetching[id] = it }
-        }
-        try {
-            job.await()
-        } finally {
-            synchronized(recentInfo) { if (fetching[id] === job) fetching.remove(id) }
-        }
     }
 
     /** A video's details fetched in the last [INFO_KEEP_MS], if they're kept. */
     private fun kept(id: String): VideoDetails? = synchronized(recentInfo) {
         recentInfo[id]?.takeIf { System.currentTimeMillis() - it.first < INFO_KEEP_MS }?.second
-    }
-
-    /**
-     * Whether the video [id]'s details are at hand: kept (fetched lately, and not pushed out by
-     * newer ones), or on their way. Opening it then needn't wait for YouTube (much). Asking
-     * doesn't count as using them, so it doesn't keep them longer.
-     */
-    fun hasDetails(id: String): Boolean = synchronized(recentInfo) {
-        val now = System.currentTimeMillis()
-        id in fetching || recentInfo.entries.any { (key, value) -> key == id && now - value.first < INFO_KEEP_MS }
     }
 
     /**
@@ -219,15 +175,8 @@ object YouTubeRepository {
     private val recentInfo = object : LinkedHashMap<String, Pair<Long, VideoDetails>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, VideoDetails>>) = size > INFO_KEPT
     }
-    // Room for what a list stopping gets ready (up to 6) next to the other guesses and Up next's way back.
-    private const val INFO_KEPT = 12
+    private const val INFO_KEPT = 8
     private const val INFO_KEEP_MS = 30 * 60 * 1000L
-
-    /** Details being fetched ahead, by video id (guarded by [recentInfo]). */
-    private val fetching = HashMap<String, Deferred<VideoDetails>>()
-
-    /** Fetches ahead keep going even if what started them stops waiting: they're kept for whoever opens the video. */
-    private val ahead = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private fun InfoItemsPage<InfoItem>.toSearchPage(): SearchPage {
         val videos = items.filterIsInstance<StreamInfoItem>()
