@@ -39,15 +39,32 @@ class WatchTimeChartTest {
     }
 
     @Test
-    fun `the scale tops out at a round amount, with a round half`() {
+    fun `gridlines are a round amount apart, at most 4 of them to reach over the tallest bar`() {
         val minute = 60_000L
         val hour = 60 * minute
-        assertEquals(2 * minute, scaleTop(30_000))
-        assertEquals(20 * minute, scaleTop(12 * minute))
-        assertEquals(hour, scaleTop(45 * minute))
-        assertEquals(2 * hour, scaleTop(61 * minute))
-        assertEquals(4 * hour, scaleTop(150 * minute)) // not 3 h: its half would be 1.5
-        assertEquals(400 * hour, scaleTop(300 * hour)) // past the list: doubled
+        assertEquals(minute, gridStep(30_000))
+        assertEquals(5 * minute, gridStep(12 * minute)) // 5, 10, 15
+        assertEquals(15 * minute, gridStep(45 * minute))
+        assertEquals(2 * hour, gridStep(6 * hour + 26 * minute)) // 2, 4, 6, 8 h: the handoff's chart
+        assertEquals(hour, gridStep(4 * hour)) // exactly 4 steps
+        assertEquals(48 * hour, gridStep(150 * hour)) // past the list: doubled
+    }
+
+    @Test
+    fun `the total of a stretch adds whole days at once and the hours at its ends`() {
+        val series = TimeSeries(
+            mapOf(
+                hourIndex(day - 1, 23) to 1L,
+                hourIndex(day, 0) to 10L,
+                hourIndex(day, 12) to 20L,
+                hourIndex(day + 1, 2) to 300L,
+                hourIndex(day + 1, 5) to 4000L,
+            ),
+        )
+        assertEquals(30L, series.total(day * 24, (day + 1) * 24))
+        assertEquals(331L, series.total(hourIndex(day - 1, 23), hourIndex(day + 1, 3)))
+        assertEquals(4330L, series.total(day * 24, (day + 2) * 24))
+        assertEquals(0L, series.total(hourIndex(day, 13), hourIndex(day, 13)))
     }
 
     @Test
@@ -75,11 +92,13 @@ class WatchTimeChartTest {
         assertEquals(hourIndex(day, 6) + 0.5, hours[1].at, 1e-9) // under the middle of its bar
 
         val days = ticks(Step.Day, start = day * 24.0, end = (day + 3) * 24.0, minGap = 24.0)
-        assertEquals(listOf("Tue 24", "Wed 25", "Thu 26"), days.map { it.text }) // every day: with its weekday
+        assertEquals(listOf("Tue", "Wed", "Thu"), days.map { it.text }) // every day: its weekday, over its day of the month
+        assertEquals(listOf("24", "25", "26"), days.map { it.sub })
 
         // Too narrow for every day: Mondays.
         val mondays = ticks(Step.Day, start = day * 24.0, end = (day + 14) * 24.0, minGap = 3 * 24.0)
         assertEquals(listOf("Nov 30", "Dec 7"), mondays.map { it.text })
+        assertEquals(listOf(null, null), mondays.map { it.sub })
 
         // Far out: the first of the months, the year in January.
         val months = ticks(Step.Week, start = day * 24.0, end = (day + 70) * 24.0, minGap = 20 * 24.0)

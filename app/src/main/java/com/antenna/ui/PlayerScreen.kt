@@ -279,8 +279,8 @@ internal fun PlayerSheet(
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
             )
-            related.forEachIndexed { i, item ->
-                VideoRow(item, onClick = { vm.openLink(item.url, OpenSource.UpNext, position = i, video = item) }, trailing = { VideoMenu(item) })
+            related.forEach { item ->
+                VideoRow(item, onClick = { vm.openLink(item.url, OpenSource.UpNext, video = item) }, trailing = { VideoMenu(item) })
             }
         }
     }
@@ -1048,7 +1048,7 @@ private fun VideoDetails(
  * the video's saved). [label] is what it is, for TalkBack, which also says whether it's on.
  */
 @Composable
-private fun ToggleIcon(on: Boolean, onToggle: () -> Unit, icon: ImageVector, label: String) {
+internal fun ToggleIcon(on: Boolean, onToggle: () -> Unit, icon: ImageVector, label: String) {
     val colors = MaterialTheme.colorScheme
     OutlinedIconToggleButton(
         checked = on,

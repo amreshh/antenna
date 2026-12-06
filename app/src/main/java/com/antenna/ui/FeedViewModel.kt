@@ -22,11 +22,7 @@ import androidx.lifecycle.viewModelScope
 import com.antenna.data.Channel
 import com.antenna.data.FeedCache
 import com.antenna.data.FeedRepository
-import com.antenna.data.GuessReason
-import com.antenna.data.Prefetcher
 import com.antenna.data.SubscriptionStore
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import com.antenna.data.VideoItem
 import com.antenna.data.exportTakeoutCsv
 import com.antenna.data.parseTakeoutCsv
@@ -165,10 +161,6 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
             fillAvatars()
             // Keep the feed in sync when you subscribe/unsubscribe anywhere in the app.
             store.channels.collect { sync(it) }
-        }
-        // The newest uploads are likely taps: guesses for Prefetcher.
-        viewModelScope.launch {
-            _state.map { it.items }.distinctUntilChanged().collect { Prefetcher.get(app).shows(GuessReason.NewUpload, it) }
         }
     }
 

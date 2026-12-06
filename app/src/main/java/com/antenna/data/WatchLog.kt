@@ -178,7 +178,6 @@ fun forgetWatched(context: Context, url: String) {
     WatchHistoryStore.get(context).remove(url)
     videoIdOf(url)?.let { id ->
         WatchLogStore.get(context).remove(id)
-        Prefetcher.get(context).forget(id)
         ShownInForYou.get(context).forget(id)
     }
 }
@@ -190,7 +189,6 @@ fun forgetWatched(context: Context, url: String) {
 fun clearWatched(context: Context) {
     WatchHistoryStore.get(context).clear()
     WatchLogStore.get(context).clear()
-    Prefetcher.get(context).clear()
     ShownInForYou.get(context).clear()
 }
 
@@ -231,6 +229,8 @@ data class SittingStats(
     val rewatched: Int,
     /** The first stretch recorded: these numbers count from then. */
     val since: Long,
+    /** The last day anything was played (an epoch day): the current streak ends on it. */
+    val lastDay: Long? = null,
 )
 
 /** A pause longer than this starts a new sitting. */
@@ -305,5 +305,6 @@ fun sittingStats(
         currentStreak = current,
         rewatched = rewatched,
         since = sorted.first().startedAt,
+        lastDay = previous?.toEpochDay(),
     )
 }
