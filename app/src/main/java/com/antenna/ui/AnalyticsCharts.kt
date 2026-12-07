@@ -30,8 +30,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 // The Analytics tab's charts, all simple shapes: rings, a donut, bars split into parts, a
 // waffle, a treemap and a heatmap. What they need worked out (where tiles go, which step of
@@ -234,6 +236,77 @@ private fun worstRatio(row: List<Double>, side: Double): Double {
     if (least <= 0.0) return Double.MAX_VALUE
     val s2 = side * side
     return max(s2 * most / (sum * sum), (sum * sum) / (s2 * least))
+}
+
+/**
+ * How a tile's squares go, one for each of a number of channels, in rows from the top left:
+ * [size] across, [columns] to a row, the first [squares] of the channels, and after them a
+ * chip [chipCells] squares wide saying how many more there are ([hidden]; none when all fit).
+ */
+internal data class SquaresGrid(val size: Float, val columns: Int, val squares: Int, val chipCells: Int, val hidden: Int)
+
+/**
+ * The squares for [count] channels in [width] × [height], [gap] apart: the biggest, up to
+ * [largest], at which they all fit. When they don't fit even at [smallest] (or there are more
+ * than [most], so that squares never get tiny), the last of the room goes to a chip saying how many
+ * more there are, as wide as [chipWidth] says it is for that many, at the end of the last row.
+ * Null when not even one of the smallest fits.
+ */
+internal fun squaresGrid(
+    count: Int,
+    width: Float,
+    height: Float,
+    smallest: Float,
+    largest: Float,
+    gap: Float,
+    most: Int,
+    chipWidth: (hidden: Int) -> Float,
+): SquaresGrid? {
+    fun columnsAt(s: Float) = ((width + gap) / (s + gap) + 1e-4f).toInt()
+    fun rowsAt(s: Float) = ((height + gap) / (s + gap) + 1e-4f).toInt()
+    if (count <= 0 || columnsAt(smallest) < 1 || rowsAt(smallest) < 1) return null
+    val wanted = min(count, most)
+    // For each number of columns, the biggest square that fits that many rows of them.
+    var best = 0f
+    for (columns in 1..columnsAt(smallest)) {
+        val rows = (wanted + columns - 1) / columns
+        val s = min(min((width + gap) / columns - gap, (height + gap) / rows - gap), largest)
+        if (s > best) best = s
+    }
+    if (best >= smallest && count <= most) return SquaresGrid(best, columnsAt(best), count, 0, 0)
+    // Not all of them: the room there is, or room for [most], and the chip at the end.
+    val size = if (best >= smallest) best else smallest
+    val columns = columnsAt(size)
+    var cells = min(columns * rowsAt(size), most)
+    var chip = 1
+    repeat(8) {
+        val needs = ceil((chipWidth(count - (cells - chip)) + gap) / (size + gap)).toInt().coerceIn(1, columns)
+        // The chip on one row: when the last row is too short for it, at the end of the one above.
+        val last = cells - (cells - 1) / columns * columns
+        if (needs > last && cells > columns) {
+            cells -= last
+        } else if (needs == chip) {
+            val squares = (cells - chip).coerceAtLeast(0)
+            return SquaresGrid(size, columns, squares, chip, count - squares)
+        }
+        chip = needs
+    }
+    val squares = (cells - chip).coerceAtLeast(0)
+    return SquaresGrid(size, columns, squares, chip, count - squares)
+}
+
+/**
+ * How brightly each of [watched] is shaded, 0 (the least) to 3 (the most): how many of the
+ * quartiles (the 25th, 50th and 75th percentiles of them all) it's above. So the four shades
+ * follow each person's own spread of watch time, however much it is. All the same: the second
+ * brightest.
+ */
+internal fun shadeLevels(watched: List<Long>): IntArray {
+    if (watched.isEmpty()) return IntArray(0)
+    val sorted = watched.sorted()
+    if (sorted.first() == sorted.last()) return IntArray(watched.size) { 2 }
+    val cuts = listOf(0.25, 0.5, 0.75).map { q -> sorted[((sorted.size - 1) * q).roundToInt()] }
+    return IntArray(watched.size) { i -> cuts.count { watched[i] > it } }
 }
 
 /** Watch time by weekday (Monday first) and hour of the day: 7 × 24, from [hourly] (by hour index) in [hours] (null: all). */

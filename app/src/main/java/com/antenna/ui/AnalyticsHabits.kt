@@ -699,9 +699,11 @@ private fun HeatmapCard(stats: WatchStats, hours: LongRange?, picked: StatsFilte
                 val label = measurer.measure(days[d], dayStyle)
                 drawText(label, c.textMuted, Offset(0f, y + (cellHeight - label.size.height) / 2))
                 for (h in 0..23) {
-                    val alpha = if (pickedHour != null && pickedHour != h) 0.35f else 1f
+                    // Faded, not replaced: the "none" step is see-through, for the glass.
+                    val shade = c.heat[steps[d * 24 + h]]
+                    val fade = if (pickedHour != null && pickedHour != h) 0.35f else 1f
                     drawRoundRect(
-                        c.heat[steps[d * 24 + h]].copy(alpha = alpha),
+                        shade.copy(alpha = shade.alpha * fade),
                         topLeft = Offset(left + h * (cellWidth + gap), y),
                         size = Size(cellWidth, cellHeight),
                         cornerRadius = radius,

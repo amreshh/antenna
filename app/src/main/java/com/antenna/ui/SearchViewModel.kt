@@ -1,5 +1,9 @@
 package com.antenna.ui
 
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -29,7 +33,6 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
 data class SearchUiState(
-    val query: String = "",
     val items: List<VideoItem> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
@@ -51,6 +54,9 @@ class SearchViewModel(private val saved: SavedStateHandle) : ViewModel() {
     private val _state = MutableStateFlow(SearchUiState())
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
 
+    /** What's typed in the search box. */
+    val query = TextFieldState()
+
     private var activeQuery = ""
     private var nextPage: Page? = null
     private var job: Job? = null
@@ -60,18 +66,20 @@ class SearchViewModel(private val saved: SavedStateHandle) : ViewModel() {
         // Back after Android closed the app in the background: the search it showed, again
         // (the results aren't saved, only what was searched for).
         saved.get<String>(STATE_QUERY)?.takeIf { it.isNotEmpty() }?.let(::searchFor)
-    }
-
-    fun onQueryChange(q: String) {
-        _state.update { it.copy(query = q) }
-        suggest(q.trim())
+        // Suggestions for what's being typed: not for a search put in the box (a suggestion
+        // picked, or the one coming back), which isn't being typed.
+        viewModelScope.launch {
+            snapshotFlow { query.text.toString() }.collect { q ->
+                if (_state.value.editing || q.isEmpty()) suggest(q.trim())
+            }
+        }
     }
 
     fun onEditingChange(editing: Boolean) = _state.update { it.copy(editing = editing) }
 
     /** A suggestion was picked: search for it. */
     fun searchFor(q: String) {
-        _state.update { it.copy(query = q) }
+        query.setTextAndPlaceCursorAtEnd(q)
         search()
     }
 
@@ -99,7 +107,7 @@ class SearchViewModel(private val saved: SavedStateHandle) : ViewModel() {
     }
 
     fun search() {
-        val q = _state.value.query.trim()
+        val q = query.text.trim().toString()
         if (q.isEmpty()) return
         job?.cancel()
         activeQuery = q
@@ -119,6 +127,20 @@ class SearchViewModel(private val saved: SavedStateHandle) : ViewModel() {
                 _state.update { it.copy(loading = false, error = e.readable()) }
             }
         }
+    }
+
+    /**
+     * The results were closed: the search box empty again, with no results and nothing loading.
+     * Whether it's being typed in stays as it is.
+     */
+    fun clear() {
+        job?.cancel()
+        suggestJob?.cancel()
+        activeQuery = ""
+        nextPage = null
+        saved.remove<String>(STATE_QUERY)
+        query.clearText()
+        _state.update { SearchUiState(editing = it.editing) }
     }
 
     fun loadMore() {

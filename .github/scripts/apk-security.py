@@ -8,7 +8,7 @@ permission or an exported component:
   - no plain-HTTP traffic: usesCleartextTraffic isn't on, and there's no network
     security config that could allow it (adding one should be a decision)
   - history and subscriptions stay out of cloud backups (allowBackup off, and
-    dataExtractionRules for Android 12+), as the README promises
+    dataExtractionRules), as the README promises
   - only the expected components are exported, and any but the main screen only
     behind a system permission
   - only the expected permissions are requested; permissions the app defines are

@@ -31,7 +31,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -72,6 +71,8 @@ import com.antenna.data.WatchHistoryStore
 import com.antenna.data.ageLabel
 import com.antenna.data.formatDuration
 import com.antenna.data.videoIdOf
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.text.style.TextAlign
 
 /**
  * Window-size helpers (Material's breakpoints). They read the app's window (its bounds, as
@@ -112,11 +113,13 @@ internal fun VideoGrid(modifier: Modifier = Modifier, content: LazyGridScope.(wi
     val wide = isWideWindow()
     val state = rememberLazyGridState()
     ScrollsToTop(state)
+    CoversTopBar(state)
     LazyVerticalGrid(
         columns = if (wide) GridCells.Adaptive(minSize = 300.dp) else GridCells.Fixed(1),
         modifier = modifier,
         state = state,
-        contentPadding = if (wide) PaddingValues(16.dp) else PaddingValues(0.dp),
+        // Under the glass bars at first, its first and last rows clear of them.
+        contentPadding = if (wide) barsPadding(horizontal = 16.dp, top = 16.dp, bottom = 16.dp) else barsPadding(),
         horizontalArrangement = Arrangement.spacedBy(if (wide) 16.dp else 0.dp),
         verticalArrangement = Arrangement.spacedBy(if (wide) 20.dp else 0.dp),
     ) { content(wide) }
@@ -405,11 +408,12 @@ private fun WatchProgress(entry: WatchEntry?, modifier: Modifier) {
 internal fun ShortsGrid(modifier: Modifier = Modifier, content: LazyGridScope.() -> Unit) {
     val state = rememberLazyGridState()
     ScrollsToTop(state)
+    CoversTopBar(state)
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 110.dp),
         modifier = modifier,
         state = state,
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = barsPadding(horizontal = 16.dp, top = 16.dp, bottom = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         content = content,
@@ -506,5 +510,19 @@ internal fun VideoText(
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
+    }
+}
+
+/** A tab with nothing in it yet: [title], and under it [body], in the middle of the screen. */
+@Composable
+internal fun EmptyMessage(title: String, body: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier.fillMaxSize().padding(barsPadding()).padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        Text(body, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
     }
 }

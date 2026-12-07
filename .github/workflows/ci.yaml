@@ -653,6 +653,25 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      # The runner's Android command-line tools (12.0, from 2023) can't read
+      # Android 17's system image: their avdmanager made the AVD for API level
+      # 0, with 96 MB of RAM, and the emulator never booted ("device offline"
+      # until the boot timeout). 21.0 reads it, and the emulator action uses
+      # what's in cmdline-tools/latest. Not newer: 22.0 adds Google's Android
+      # CLI, and from 23.0 sdkmanager runs through it, which sends usage data
+      # by default. (Versions: https://dl.google.com/android/repository/repository2-3.xml)
+      - name: Android command-line tools 21.0
+        env:
+          CMDLINE_TOOLS_ZIP: commandlinetools-linux-15641748_latest.zip # 21.0
+          CMDLINE_TOOLS_SHA256: a66d5ef0238fc0162e9c1446602ce0dd41702d4dd7a94d2ce42d12b7f80baf7e
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://dl.google.com/android/repository/${CMDLINE_TOOLS_ZIP}"
+          echo "${CMDLINE_TOOLS_SHA256}  ${CMDLINE_TOOLS_ZIP}" | sha256sum -c -
+          rm -rf "$ANDROID_HOME/cmdline-tools"
+          unzip -q "$CMDLINE_TOOLS_ZIP" -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+
       - name: Smoke test
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
@@ -660,11 +679,17 @@ jobs:
           SUMMARY: ${{ runner.temp }}/smoke-summary.md
           SCREENSHOTS: ${{ runner.temp }}/smoke-screenshots
         with:
-          api-level: 35 # Android 15, which many phones run (the app targets 36, see app/build.gradle.kts)
+          # Android 17, the oldest the app runs on (minSdk, app/build.gradle.kts).
+          # Quoted: unquoted, YAML reads 37.0 as the number 37, and the SDK has
+          # no android-37 (its packages for Android 17 are android-37.0).
+          api-level: "37.0"
           target: google_apis
           arch: x86_64
           cores: 4
           disable-spellchecker: true
+          # The action's defaults, plus -no-metrics: no usage data to Google
+          # (the emulator says its prompt for this will start blocking).
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics
           script: bash .github/scripts/smoke-test.sh
 
       - name: Smoke test summary
@@ -915,18 +940,21 @@ jobs:
           name: release
           path: dist
 
-      # The commits of the pull requests merged since the previous release,
-      # by area (.github/scripts/release-notes.sh), above GitHub's generated
-      # notes, which list only the pull requests. Without them (first
-      # release, or the script failed) the release still goes out.
+      # What changed since the previous release, by area
+      # (.github/scripts/release-notes.sh): each pull request once, by its
+      # title, with those of its commits that say more. They're the release's
+      # notes, in place of GitHub's generated ones (the same pull requests, in
+      # one list), which are only used without them: the first release, or
+      # the script failed. Either way the release goes out.
       - name: Release notes
         if: needs.plan.outputs.previous != ''
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           PREVIOUS: ${{ needs.plan.outputs.previous }}
+          VERSION: v${{ needs.plan.outputs.version }}
         run: |
-          .github/scripts/release-notes.sh "$PREVIOUS" "$GITHUB_SHA" > "$RUNNER_TEMP/notes.md"
+          .github/scripts/release-notes.sh "$PREVIOUS" "$GITHUB_SHA" "$VERSION" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
 
       # Tags created with GITHUB_TOKEN don't trigger workflows, so this won't
@@ -937,12 +965,14 @@ jobs:
           VERSION: v${{ needs.plan.outputs.version }}
           PREVIOUS: ${{ needs.plan.outputs.previous }}
         run: |
-          args=(--repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes)
-          if [ -n "$PREVIOUS" ]; then
-            args+=(--notes-start-tag "$PREVIOUS")
-          fi
+          args=(--repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION")
           if [ -s "$RUNNER_TEMP/notes.md" ]; then
             args+=(--notes-file "$RUNNER_TEMP/notes.md")
+          else
+            args+=(--generate-notes)
+            if [ -n "$PREVIOUS" ]; then
+              args+=(--notes-start-tag "$PREVIOUS")
+            fi
           fi
           if [[ "$VERSION" == *-* ]]; then
             args+=(--prerelease)

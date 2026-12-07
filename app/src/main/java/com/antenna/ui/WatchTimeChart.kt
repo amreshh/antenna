@@ -27,8 +27,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -577,39 +581,63 @@ internal fun WatchTimeChart(
             drawText(label, c.textFaint, Offset(plotLeft - label.size.width - 8.dp.toPx(), centreY - label.size.height / 2))
         }
 
-        // Gridlines at every step below the top of the scale (at it too, if there's no other),
-        // labelled in the gutter, and 0 at the baseline.
-        var g = gridStep
-        while (g < scale || g == gridStep) {
-            drawLine(c.border, Offset(plotLeft, y(g)), Offset(size.width, y(g)), strokeWidth = 1.dp.toPx())
-            gutterLabel(formatScale(g), y(g))
-            g += gridStep
-        }
-        gutterLabel("0", plotBottom)
-
-        // The bars, on the baseline: the busiest (or what's picked) in full, the rest fainter.
-        clipRect(plotLeft, 0f, size.width, size.height) {
-            bars.forEachIndexed { i, start ->
-                val value = values[i]
-                if (value <= 0) return@forEachIndexed
-                val h = (plotHeight * value / scale).coerceAtLeast(2.dp.toPx())
-                val alpha = when {
-                    picked.any -> if (picked.includes(step, start)) 1f else 0.3f
-                    i == busiest -> 1f
-                    else -> 0.55f
-                }
-                val left = x(start.toDouble()) + (slot - barWidth) / 2
-                drawPath(barPath(left, plotBottom - h, barWidth, h, 6.dp.toPx(), 2.dp.toPx()), c.accent.copy(alpha = alpha))
-            }
-        }
-        drawLine(c.axis, Offset(plotLeft, plotBottom), Offset(size.width, plotBottom), strokeWidth = 1.dp.toPx())
-
         // The average bar, from the first hour anything could have been watched to now.
         val firstHour = max(window.first.roundToLong(), (series.firstDay ?: Long.MAX_VALUE / 48) * 24)
         val from = max(bars.firstOrNull() ?: 0L, firstHour)
         val to = min(bars.lastOrNull()?.let { barStart(it + step.hours, step) } ?: 0L, min(window.last.roundToLong(), nowHour))
-        if (to - from >= step.hours) {
-            val average = series.total(from, to) * step.hours / (to - from)
+        val average = if (to - from >= step.hours) series.total(from, to) * step.hours / (to - from) else 0L
+        val avgLabel = if (average > 0) measurer.measure("avg ${compactTime(average)}", axisStyle) else null
+        val avgAt = avgLabel?.let { Offset(size.width - it.size.width - 4.dp.toPx(), y(average) - it.size.height - 2.dp.toPx()) }
+
+        // The time over the busiest bar, or over the one bar picked.
+        val pickedBars = if (picked.any) bars.indices.filter { picked.includes(step, bars[it]) && values[it] > 0 } else emptyList()
+        val labelled = if (picked.any) pickedBars.singleOrNull() else busiest.takeIf { it >= 0 }
+        val valueLabel = labelled?.let { measurer.measure(compactTime(values[it]), valueStyle) }
+        val valueAt = labelled?.let { i ->
+            val text = valueLabel!!
+            val centre = x(bars[i].toDouble()) + slot / 2
+            Offset(
+                (centre - text.size.width / 2).coerceIn(plotLeft, size.width - text.size.width),
+                (y(values[i]) - text.size.height - 6.dp.toPx()).coerceAtLeast(0f),
+            )
+        }
+
+        // The gridlines, the bars and the average's line stop short of those two labels, so
+        // they don't run through them: the card is see-through, so nothing can be painted
+        // over them behind a label.
+        val room = 4.dp.toPx()
+        val labels = Path().apply {
+            if (avgLabel != null && avgAt != null) addRect(Rect(avgAt.x - room, avgAt.y, avgAt.x + avgLabel.size.width + room, avgAt.y + avgLabel.size.height))
+            if (valueLabel != null && valueAt != null) addRect(Rect(valueAt.x - room, valueAt.y, valueAt.x + valueLabel.size.width + room, valueAt.y + valueLabel.size.height))
+        }
+        clipPath(labels, ClipOp.Difference) {
+            // Gridlines at every step below the top of the scale (at it too, if there's no other),
+            // labelled in the gutter, and 0 at the baseline.
+            var g = gridStep
+            while (g < scale || g == gridStep) {
+                drawLine(c.border, Offset(plotLeft, y(g)), Offset(size.width, y(g)), strokeWidth = 1.dp.toPx())
+                gutterLabel(formatScale(g), y(g))
+                g += gridStep
+            }
+            gutterLabel("0", plotBottom)
+
+            // The bars, on the baseline: the busiest (or what's picked) in full, the rest fainter.
+            clipRect(plotLeft, 0f, size.width, size.height) {
+                bars.forEachIndexed { i, start ->
+                    val value = values[i]
+                    if (value <= 0) return@forEachIndexed
+                    val h = (plotHeight * value / scale).coerceAtLeast(2.dp.toPx())
+                    val alpha = when {
+                        picked.any -> if (picked.includes(step, start)) 1f else 0.3f
+                        i == busiest -> 1f
+                        else -> 0.55f
+                    }
+                    val left = x(start.toDouble()) + (slot - barWidth) / 2
+                    drawPath(barPath(left, plotBottom - h, barWidth, h, 6.dp.toPx(), 2.dp.toPx()), c.accent.copy(alpha = alpha))
+                }
+            }
+            drawLine(c.axis, Offset(plotLeft, plotBottom), Offset(size.width, plotBottom), strokeWidth = 1.dp.toPx())
+
             if (average > 0) {
                 val ay = y(average)
                 drawLine(
@@ -619,26 +647,10 @@ internal fun WatchTimeChart(
                     strokeWidth = 1.5.dp.toPx(),
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())),
                 )
-                val label = measurer.measure("avg ${compactTime(average)}", axisStyle)
-                val lx = size.width - label.size.width - 4.dp.toPx()
-                val ly = ay - label.size.height - 2.dp.toPx()
-                drawRect(c.surface, Offset(lx - 4.dp.toPx(), ly), Size(label.size.width + 8.dp.toPx(), label.size.height.toFloat()))
-                drawText(label, c.textSecondary, Offset(lx, ly))
             }
         }
-
-        // The time over the busiest bar, or over the one bar picked.
-        val pickedBars = if (picked.any) bars.indices.filter { picked.includes(step, bars[it]) && values[it] > 0 } else emptyList()
-        val labelled = if (picked.any) pickedBars.singleOrNull() else busiest.takeIf { it >= 0 }
-        labelled?.let { i ->
-            val text = measurer.measure(compactTime(values[i]), valueStyle)
-            val centre = x(bars[i].toDouble()) + slot / 2
-            val lx = (centre - text.size.width / 2).coerceIn(plotLeft, size.width - text.size.width)
-            val ly = (y(values[i]) - text.size.height - 6.dp.toPx()).coerceAtLeast(0f)
-            // On the card's colour, so a gridline doesn't run through it.
-            drawRect(c.surface, Offset(lx - 4.dp.toPx(), ly), Size(text.size.width + 8.dp.toPx(), text.size.height.toFloat()))
-            drawText(text, c.text, Offset(lx, ly))
-        }
+        if (avgLabel != null && avgAt != null) drawText(avgLabel, c.textSecondary, avgAt)
+        if (valueLabel != null && valueAt != null) drawText(valueLabel, c.text, valueAt)
 
         // The labels along the bottom, as many as fit, never cut off at the edges: a day's
         // weekday over its day of the month when every day has one.
@@ -668,8 +680,8 @@ internal fun WatchTimeChart(
             val bx = (centre - w / 2).coerceIn(0f, max(0f, size.width - w))
             val by = (barTop - h - 8.dp.toPx()).coerceAtLeast(0f)
             drawRoundRect(c.text, Offset(bx, by), Size(w, h), CornerRadius(8.dp.toPx()))
-            drawText(first, c.surface, Offset(bx + pad, by + pad))
-            drawText(second, c.surface, Offset(bx + pad, by + pad + first.size.height))
+            drawText(first, c.onText, Offset(bx + pad, by + pad))
+            drawText(second, c.onText, Offset(bx + pad, by + pad + first.size.height))
         }
     }
 }

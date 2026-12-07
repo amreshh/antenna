@@ -98,8 +98,6 @@ data class WatchStats(
     val videosWithSkips: Int,
 ) {
     companion object {
-        const val TOP_UNSUBSCRIBED = 5
-
         /** A channel you don't subscribe to is suggested once you've watched this many of its videos. */
         const val MIN_VIDEOS_TO_SUBSCRIBE = 2
         val COMPLETION_LABELS = listOf("Finished", "Over half", "Under half", "Barely started")
@@ -420,8 +418,7 @@ private fun statsOf(facts: List<Facts>, subscribed: Set<String>): WatchStats {
         notSubscribed = share(fromOthers),
         unsubscribedChannels = channels.values
             .filter { it.url != null && it.url !in subscribed && it.videos >= WatchStats.MIN_VIDEOS_TO_SUBSCRIBE }
-            .sortedByDescending { it.watchedMs }
-            .take(WatchStats.TOP_UNSUBSCRIBED),
+            .sortedByDescending { it.watchedMs },
         byHour = byHour.toList(),
         hourly = hourly,
         completion = completion.toList(),

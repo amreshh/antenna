@@ -1,40 +1,123 @@
-# Areas of the app, by the files a change touches:
+# Areas of the app, by the files a change touches: its tabs, in the order
+# they're in, its other screens, and what's shared by all of them.
 # - Pull requests get a label for each area they touch (workflows/labeler.yaml).
 #   A label that doesn't exist yet is created the first time it's used; set
 #   its colour and description under Issues → Labels.
-# - Release notes list each commit under the first area it touches, in this
-#   order (scripts/release-notes.sh), so put the more specific areas first.
+# - Release notes list each pull request, and each of its commits that says
+#   more than its title, under the area most of its changed lines are in,
+#   with the areas in this order (scripts/release-notes.sh). A file counts for
+#   the first area it's in, and on a tie the earlier area wins.
+# The app's globs take in app/src/test as well as app/src/main (app/src/*/),
+# so a test counts where the code it tests does.
 
-# Playback: the player screen, stream picking and fetching.
+# The home tab, and the recommendations it's made of.
+for-you:
+  - changed-files:
+      - any-glob-to-any-file: [app/src/*/java/**/ForYou*.kt, app/src/*/java/**/Recommender*.kt]
+
+# The feed, the channel list, the subscriptions themselves and their cleanup.
+subscriptions:
+  - changed-files:
+      - any-glob-to-any-file:
+          - app/src/*/java/**/ui/Subscriptions*.kt
+          - app/src/*/java/**/ui/FeedViewModel.kt
+          - app/src/*/java/**/ui/Cleanup*.kt
+          - app/src/*/java/**/data/Subscription*.kt
+          - app/src/*/java/**/data/Feed*.kt
+          - app/src/*/java/**/data/ChannelFeed*.kt
+          - app/src/*/java/**/data/ChannelTopics*.kt
+          - app/src/*/java/**/data/NewUploads*.kt
+
+watch-later:
+  - changed-files:
+      - any-glob-to-any-file: app/src/*/java/**/WatchLater*.kt
+
+# The history, and the watch log that's recorded with it.
+history:
+  - changed-files:
+      - any-glob-to-any-file:
+          - app/src/*/java/**/HistoryTab.kt
+          - app/src/*/java/**/WatchHistory*.kt
+          - app/src/*/java/**/WatchEntry*.kt
+          - app/src/*/java/**/WatchLog*.kt
+
+# The tab, its numbers, and the font they're set in.
+analytics:
+  - changed-files:
+      - any-glob-to-any-file:
+          - app/src/*/java/**/Analytics*.kt
+          - app/src/*/java/**/WatchStats*.kt
+          - app/src/*/java/**/WatchTimeChart*.kt
+          - app/src/main/res/font/**
+
+# The player: the screen, the mini player, its controls, and picking and
+# fetching the streams.
 player:
   - changed-files:
       - any-glob-to-any-file:
-          - app/src/main/java/**/player/**
-          - app/src/main/java/**/ui/Player*.kt
-          - app/src/main/java/**/ui/MiniPlayer.kt
+          - app/src/*/java/**/player/**
+          - app/src/*/java/**/ui/Player*.kt
+          - app/src/*/java/**/ui/MiniPlayer.kt
+          - app/src/*/java/**/ui/FloatingMini*.kt
+          - app/src/*/java/**/data/AiLabel*.kt
+          - app/src/main/res/layout/exo_*.xml
+          - app/src/main/res/drawable/player_*.xml
+          - app/src/main/res/values/dimens.xml
 
 sponsorblock:
   - changed-files:
-      - any-glob-to-any-file: app/src/main/java/**/sponsorblock/**
+      - any-glob-to-any-file: app/src/*/java/**/sponsorblock/**
+
+search:
+  - changed-files:
+      - any-glob-to-any-file: app/src/*/java/**/ui/Search*.kt
+
+# A channel's page.
+channels:
+  - changed-files:
+      - any-glob-to-any-file: app/src/*/java/**/ui/Channel*.kt
+
+settings:
+  - changed-files:
+      - any-glob-to-any-file: [app/src/*/java/**/ui/Settings*.kt, app/src/*/java/**/data/Prefs.kt]
+
+# How all of it looks: the frosted glass, the bars along the top and bottom
+# (with the search box and the tabs), the theme and the dialogs.
+look:
+  - changed-files:
+      - any-glob-to-any-file:
+          - app/src/*/java/**/ui/Glass.kt
+          - app/src/*/java/**/ui/AppBars.kt
+          - app/src/*/java/**/ui/Theme.kt
+          - app/src/*/java/**/ui/FrostedDialog.kt
+          - app/src/main/res/values*/themes.xml
 
 # The launcher icon and the logo it's made from.
 design:
   - changed-files:
-      - any-glob-to-any-file: [art/**, app/src/main/res/drawable/**, app/src/main/res/mipmap*/**]
+      - any-glob-to-any-file: [art/**, app/src/main/res/drawable/ic_*, app/src/main/res/mipmap*/**, app/src/main/res/values/ic_launcher_*]
 
-ui:
+# Talking to YouTube (NewPipeExtractor), and the network.
+youtube:
   - changed-files:
-      - any-glob-to-any-file: [app/src/main/java/**/ui/**, app/src/main/res/**, app/src/main/AndroidManifest.xml]
+      - any-glob-to-any-file: [app/src/*/java/**/data/YouTubeRepository.kt, app/src/*/java/**/net/**, app/src/*/java/**/App.kt]
 
-# Talking to YouTube (NewPipeExtractor), subscriptions, history, recommendations.
-data:
+# What every tab shares: the lists of videos and their ⋮ menus, the tabs
+# themselves (MainActivity), the manifest and the app's other resources.
+app:
   - changed-files:
-      - any-glob-to-any-file: [app/src/main/java/**/data/**, app/src/main/java/**/net/**, app/src/main/java/**/App.kt]
+      - any-glob-to-any-file:
+          - app/src/*/java/**/ui/VideoLayouts.kt
+          - app/src/*/java/**/ui/MainActivity.kt
+          - app/src/test/java/**/ui/TextTest.kt
+          - app/src/main/AndroidManifest.xml
+          - app/src/main/res/values/strings.xml
+          - app/src/main/res/xml/**
 
-# Gradle, the Android Gradle Plugin and the app's dependencies.
+# Gradle, the Android Gradle Plugin, the app's dependencies, and R8's rules.
 build:
   - changed-files:
-      - any-glob-to-any-file: ["**/*.gradle.kts", gradle/**, gradle.properties, gradlew, gradlew.bat]
+      - any-glob-to-any-file: ["**/*.gradle.kts", gradle/**, gradle.properties, gradlew, gradlew.bat, app/proguard-rules.pro]
 
 ci:
   - changed-files:

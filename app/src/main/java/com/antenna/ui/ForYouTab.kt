@@ -1,36 +1,25 @@
 package com.antenna.ui
 
 import android.app.Application
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -57,9 +46,7 @@ import com.antenna.data.SubscriptionStore
 import com.antenna.data.VideoItem
 import com.antenna.data.WatchEntry
 import com.antenna.data.WatchHistoryStore
-import com.antenna.data.WatchLaterStore
 import com.antenna.data.WatchLogStore
-import com.antenna.data.forgetWatched
 import com.antenna.data.videoIdOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -319,7 +306,7 @@ private fun sameForRecommendations(a: ListInputs?, b: ListInputs?): Boolean {
  * give one, and the history didn't keep one before v0.6.0): from your subscriptions, or
  * another video of the channel in your history or its up next lists.
  */
-private fun List<VideoItem>.withAvatars(history: Map<String, WatchEntry>, subscriptions: List<Channel>): List<VideoItem> {
+internal fun List<VideoItem>.withAvatars(history: Map<String, WatchEntry>, subscriptions: List<Channel>): List<VideoItem> {
     if (all { it.channelAvatarUrl != null || it.channelUrl == null }) return this
     val known = HashMap<String, String>()
     fun note(v: VideoItem) {
@@ -388,7 +375,7 @@ fun ForYouTab(
     }
 
     Box(modifier) {
-        PullToRefreshBox(isRefreshing = false, onRefresh = vm::reshuffle, modifier = Modifier.fillMaxSize()) {
+        RefreshBox(isRefreshing = false, onRefresh = vm::reshuffle, modifier = Modifier.fillMaxSize()) {
             if (items.isEmpty()) {
                 EmptyMessage(
                     "Nothing here yet",
@@ -410,83 +397,9 @@ fun ForYouTab(
                 }
             }
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(12.dp)) { data ->
+        // Above the tabs, which float over the list.
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBars.current.bottom).padding(12.dp)) { data ->
             Snackbar(data, Modifier.widthIn(max = 480.dp))
         }
-    }
-}
-
-/** Watch later tab: the videos you saved, newest first; ✕ takes one off. */
-@Composable
-fun WatchLaterTab(onOpenVideo: OpenVideo, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val store = remember(context) { WatchLaterStore.get(context) }
-    val videos by store.videos.collectAsStateWithLifecycle()
-
-    if (videos.isEmpty()) {
-        EmptyMessage(
-            "Nothing saved yet",
-            "Save videos to watch later from the ⋮ menu on any video, or with Watch later under the one you're watching.",
-            modifier,
-        )
-        return
-    }
-    VideoGrid(modifier) { wide ->
-        videoItems(
-            videos,
-            wide,
-            onClick = onOpenVideo,
-            trailing = { video ->
-                IconButton(onClick = { store.remove(video.url) }) {
-                    Icon(Icons.Default.Close, contentDescription = "Remove from Watch later")
-                }
-            },
-        )
-    }
-}
-
-/** History tab: everything you've opened, newest first, each with its channel's avatar, which opens the channel. */
-@Composable
-fun HistoryTab(onOpenVideo: OpenVideo, onOpenChannel: (Channel) -> Unit, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val store = remember(context) { WatchHistoryStore.get(context) }
-    val entries by store.entries.collectAsStateWithLifecycle()
-    val loaded by store.loaded.collectAsStateWithLifecycle()
-    val subscribed by remember(context) { SubscriptionStore.get(context) }.channels.collectAsStateWithLifecycle()
-    val sorted = remember(entries) { entries.values.sortedByDescending { it.lastWatchedAt } }
-    if (!loaded) return // not "No history yet" while it's still loading
-
-    if (sorted.isEmpty()) {
-        EmptyMessage("No history yet", "Videos you watch will show up here.", modifier)
-        return
-    }
-    // Videos watched before the history kept avatars get theirs from elsewhere (withAvatars).
-    val videos = remember(sorted, subscribed) { sorted.map { it.video }.withAvatars(entries, subscribed) }
-    VideoGrid(modifier) { wide ->
-        videoItems(
-            videos,
-            wide,
-            onClick = onOpenVideo,
-            onChannelClick = onOpenChannel,
-            trailing = { video ->
-                // With what else was recorded about it (the watch log).
-                IconButton(onClick = { forgetWatched(context, video.url) }) {
-                    Icon(Icons.Default.Close, contentDescription = "Remove from history")
-                }
-            },
-        )
-    }
-}
-
-@Composable
-internal fun EmptyMessage(title: String, body: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
-        Text(body, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
     }
 }

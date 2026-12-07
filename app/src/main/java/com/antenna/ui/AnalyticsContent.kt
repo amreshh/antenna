@@ -1,10 +1,17 @@
 package com.antenna.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,15 +21,23 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.materialIcon
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -30,20 +45,36 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -66,7 +97,10 @@ import com.antenna.data.WatchStats
 import com.antenna.data.formatWatchTime
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 // The Analytics tab's Content: what you watch. The channels you watch most as a treemap,
 // YouTube's categories as a donut, how much is from your subscriptions as a ring, channels
@@ -128,15 +162,16 @@ private const val TILES = 5
 
 /**
  * The channels you watch most, as a treemap: a tile for each of the top five, as big as its
- * watch time, and one for all the others. Tapping a tile opens the channel; holding it picks
- * it. "See all" lists every channel, each a pick.
+ * watch time, and one for all the others, as big as theirs together, with a square for each of
+ * them ([OthersTile]). Tapping a tile opens the channel; holding it picks it. "See all" lists
+ * every channel, each a pick.
  */
 @Composable
 private fun TopChannelsCard(stats: WatchStats, picked: StatsFilter?, onPick: (StatsFilter) -> Unit, onOpenChannel: (Channel) -> Unit) {
-    val c = LocalAnalytics.current
     val selected = picked?.key
     var all by rememberSaveable { mutableStateOf(false) }
     val channels = stats.topChannels
+    val total = channels.sumOf { it.watchedMs }
     val channelPick = { ch: ChannelTime -> onPick(StatsFilter(Kind.Channel, ch.key, ch.name)) }
     AnalyticsCard(Modifier.fillMaxWidth(), hero = true) {
         CardHeader(
@@ -154,14 +189,14 @@ private fun TopChannelsCard(stats: WatchStats, picked: StatsFilter?, onPick: (St
         }
         Treemap(
             channels,
-            total = channels.sumOf { it.watchedMs },
+            total = total,
             selected = selected,
             onOpen = { ch -> ch.url?.let { onOpenChannel(Channel(it, ch.name)) } ?: channelPick(ch) },
             onPick = channelPick,
-            onOthers = { all = true },
+            onShowAll = { all = true },
             modifier = Modifier.padding(top = 18.dp).fillMaxWidth().height(290.dp),
         )
-        if (all) {
+        if (all && channels.size > TILES) {
             Column(Modifier.padding(top = 16.dp)) {
                 channels.forEachIndexed { i, ch ->
                     ListRow(
@@ -185,9 +220,10 @@ private fun channelCount(n: Int) = "$n channel${if (n == 1) "" else "s"}"
 private val TileGap = 4.dp
 
 /**
- * The tiles of the top channels and of the rest ([onOthers] lists them), laid out by
- * [squarify]: the most watched in the data's blue, the others in darker blues, the rest grey.
- * What fits in a tile goes by its size: a small one has only the name.
+ * The tiles of the first [TILES] of [channels] and of the rest, laid out by [squarify]: the
+ * most watched in the data's blue, the others in darker blues, the rest a square each
+ * ([OthersTile]; [onShowAll] lists them). Shares are of [total]. What fits in a tile goes by
+ * its size: a small one has only the name.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -197,7 +233,7 @@ private fun Treemap(
     selected: String?,
     onOpen: (ChannelTime) -> Unit,
     onPick: (ChannelTime) -> Unit,
-    onOthers: () -> Unit,
+    onShowAll: () -> Unit,
     modifier: Modifier,
 ) {
     val c = LocalAnalytics.current
@@ -221,24 +257,13 @@ private fun Treemap(
             val width = with(density) { (r.width - gap).coerceAtLeast(0f).toDp() }
             val height = with(density) { (r.height - gap).coerceAtLeast(0f).toDp() }
             val share = percent(ms, total)
-            val place = Modifier
-                .offset { IntOffset(r.x.roundToInt(), r.y.roundToInt()) }
-                .size(width, height)
-                .clip(RoundedCornerShape(if (width > 160.dp && height > 110.dp) 16.dp else 14.dp))
+            val shape = RoundedCornerShape(if (width > 160.dp && height > 110.dp) 16.dp else 14.dp)
+            val at = Modifier.offset { IntOffset(r.x.roundToInt(), r.y.roundToInt()) }
             if (index < 0) {
-                // All the others: grey, and a tap lists them.
-                Column(
-                    place
-                        .background(c.tileOther)
-                        .clickable(onClickLabel = "List every channel", onClick = onOthers)
-                        .padding(if (width > 120.dp) 16.dp else 10.dp),
-                    verticalArrangement = Arrangement.Bottom,
-                ) {
-                    TileName("${rest.size} other channel${if (rest.size == 1) "" else "s"}", c.text, if (width > 120.dp) 15.sp else 12.sp, width - if (width > 120.dp) 32.dp else 20.dp, height)
-                    if (width >= 80.dp && height >= 56.dp) TileLine("${compactTime(restMs)} · $share", c.textMuted, 13.sp)
-                }
+                OthersTile(rest, share, shape, width, height, selected, onPick, onShowAll, modifier = at)
                 return@forEachIndexed
             }
+            val place = at.size(width, height).clip(shape)
             val ch = top[index]
             val most = index == 0
             val big = most && width > 160.dp && height > 110.dp
@@ -342,6 +367,232 @@ private fun firstFitting(texts: List<String>, style: TextStyle, width: Dp): Stri
 @Composable
 private fun TileLine(text: String, color: Color, size: TextUnit) =
     Text(text, style = numberStyle(size, FontWeight.Medium), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+/** The smallest and the biggest a square in the others' tile can be, and the space between them. */
+private val SquareMin = 12.dp
+private val SquareMax = 28.dp
+private val SquareGap = 4.dp
+
+/** At most this many squares in the others' tile: past it, the last is "+N", so that they never get tiny. */
+private const val MAX_SQUARES = 150
+
+/** The squares' four shades, from the least watched to the most: the data's blue, fainter to full. */
+private val Shades = floatArrayOf(0.25f, 0.45f, 0.7f, 1f)
+
+/**
+ * The tile of all the channels after the top five, [width] × [height] at [at]: a square for
+ * each, the most watched first, shaded by how much you watched it ([shadeLevels]: brighter is
+ * more), over how many there are and their watch time ([share] of it all), with a key from less
+ * to more. They really are that share of your watch time, so the tile keeps its size. Tapping a
+ * square shows its channel's name and watch time; holding it picks it ([onPick]). When there
+ * are more than fit, the last of them is "+N", which lists them all ([onShowAll]). A tile with
+ * no room for squares has only the words.
+ */
+@Composable
+private fun OthersTile(
+    rest: List<ChannelTime>,
+    share: String,
+    shape: Shape,
+    width: Dp,
+    height: Dp,
+    selected: String?,
+    onPick: (ChannelTime) -> Unit,
+    onShowAll: () -> Unit,
+    modifier: Modifier,
+) {
+    val c = LocalAnalytics.current
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val roomy = width > 120.dp
+    val pad = if (roomy) 14.dp else 10.dp
+    val inner = width - pad * 2
+    val name = channelCount(rest.size).replace("channel", "other channel")
+    val nameStyle = AnalyticsText.body.copy(fontSize = if (roomy) 15.sp else 12.sp, fontWeight = FontWeight.SemiBold, lineHeight = if (roomy) 18.sp else 15.sp)
+    val lineStyle = numberStyle(13.sp, FontWeight.Medium)
+    val chipStyle = AnalyticsText.caption.copy(fontWeight = FontWeight.SemiBold)
+    val keyStyle = AnalyticsText.axis
+    val showName = height >= 28.dp
+    val showLine = width >= 80.dp && height >= 56.dp
+    // The words' height, for the squares to have the rest.
+    val words = remember(measurer, nameStyle, lineStyle, showName, showLine, density) {
+        with(density) {
+            ((if (showName) measurer.measure(name, nameStyle, maxLines = 1).size.height else 0) +
+                (if (showLine) measurer.measure("0", lineStyle, maxLines = 1).size.height else 0)).toDp()
+        }
+    }
+    val gridHeight = height - pad * 2 - words - 8.dp
+    val grid = remember(rest.size, inner, gridHeight, density, measurer) {
+        with(density) {
+            squaresGrid(rest.size, inner.toPx(), gridHeight.toPx(), SquareMin.toPx(), SquareMax.toPx(), SquareGap.toPx(), MAX_SQUARES) { hidden ->
+                measurer.measure("+$hidden", chipStyle, maxLines = 1).size.width + 12.dp.toPx()
+            }
+        }
+    }
+    val levels = remember(rest) { shadeLevels(rest.map { it.watchedMs }) }
+    /** The square tapped, whose channel shows over it. */
+    var tapped by remember(rest) { mutableStateOf<Int?>(null) }
+    // The key beside the name, when there's room for both.
+    val keyFits = remember(grid, name, nameStyle, inner, density) {
+        grid != null && with(density) {
+            val key = measurer.measure("less", keyStyle).size.width + measurer.measure("more", keyStyle).size.width +
+                (Shades.size * 9 + (Shades.size + 1) * 3).dp.toPx()
+            measurer.measure(name, nameStyle, maxLines = 1).size.width + 12.dp.toPx() + key <= inner.toPx()
+        }
+    }
+
+    Box(modifier.size(width, height).background(c.tileOther, shape)) {
+        Column(Modifier.fillMaxSize().padding(pad)) {
+            if (grid != null) {
+                val chip = remember(grid) { if (grid.chipCells > 0) measurer.measure("+${grid.hidden}", chipStyle, maxLines = 1) else null }
+                Canvas(
+                    Modifier
+                        .size(inner, gridHeight)
+                        .pointerInput(grid, rest) {
+                            val gap = SquareGap.toPx()
+                            detectTapGestures(
+                                onTap = { p ->
+                                    val cell = grid.cellAt(p, gap)
+                                    when {
+                                        cell == null -> tapped = null
+                                        cell < grid.squares -> tapped = if (tapped == cell) null else cell
+                                        else -> onShowAll()
+                                    }
+                                },
+                                onLongPress = { p -> grid.cellAt(p, gap)?.takeIf { it < grid.squares }?.let { onPick(rest[it]) } },
+                            )
+                        },
+                ) {
+                    val gap = SquareGap.toPx()
+                    val step = grid.size + gap
+                    val corner = CornerRadius(min(3.dp.toPx(), grid.size * 0.2f))
+                    for (i in 0 until grid.squares) {
+                        val topLeft = Offset(i % grid.columns * step, i / grid.columns * step)
+                        val dim = selected != null && selected != rest[i].key
+                        drawRoundRect(c.accent.copy(alpha = Shades[levels[i]] * if (dim) 0.4f else 1f), topLeft, Size(grid.size, grid.size), corner)
+                        if (i == tapped) {
+                            val ring = 2.dp.toPx()
+                            drawRoundRect(
+                                c.text,
+                                topLeft - Offset(ring, ring),
+                                Size(grid.size + 2 * ring, grid.size + 2 * ring),
+                                CornerRadius(corner.x + ring),
+                                style = Stroke(1.5.dp.toPx()),
+                            )
+                        }
+                    }
+                    chip?.let { text ->
+                        val topLeft = Offset(grid.squares % grid.columns * step, grid.squares / grid.columns * step)
+                        val chipSize = Size(grid.chipCells * step - gap, grid.size)
+                        drawRoundRect(c.track, topLeft, chipSize, CornerRadius(min(6.dp.toPx(), grid.size / 2)))
+                        drawText(
+                            text,
+                            c.text,
+                            topLeft + Offset((chipSize.width - text.size.width) / 2, (chipSize.height - text.size.height) / 2),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (showName) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, Modifier.weight(1f), style = nameStyle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (keyFits) ShadeKey(keyStyle)
+                }
+            }
+            if (showLine) {
+                val time = compactTime(rest.sumOf { it.watchedMs })
+                Text(
+                    firstFitting(
+                        listOfNotNull("$time · $share · one square each".takeIf { grid != null }, "$time · $share", time),
+                        lineStyle,
+                        inner,
+                    ),
+                    style = lineStyle,
+                    color = c.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        // The tapped square's channel, over it (or under it, at the top).
+        val shown = tapped?.takeIf { grid != null && it < grid.squares }
+        if (grid != null && shown != null) {
+            val anchor = with(density) {
+                val step = grid.size + SquareGap.toPx()
+                val left = pad.toPx() + shown % grid.columns * step
+                val top = pad.toPx() + shown / grid.columns * step
+                Rect(left, top, left + grid.size, top + grid.size)
+            }
+            TipAt(anchor, Modifier.matchParentSize()) { SquareTip(rest[shown]) }
+        }
+    }
+}
+
+/** Which of [SquaresGrid]'s cells is at [p]: a square's index, the chip's ([SquaresGrid.squares]), or null for neither. */
+private fun SquaresGrid.cellAt(p: Offset, gap: Float): Int? {
+    // The gap after a square counts as the square, to be easier to tap.
+    val step = size + gap
+    if (p.x < 0f || p.y < 0f) return null
+    val column = (p.x / step).toInt()
+    if (column >= columns) return null
+    val i = (p.y / step).toInt() * columns + column
+    return when {
+        i < squares -> i
+        i < squares + chipCells -> squares
+        else -> null
+    }
+}
+
+/** less ■■■■ more: the squares' shades, from the least watched to the most. */
+@Composable
+private fun ShadeKey(style: TextStyle) {
+    val c = LocalAnalytics.current
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text("less", style = style, color = c.textFaint)
+        Shades.forEach { a -> Box(Modifier.size(9.dp).clip(RoundedCornerShape(2.dp)).background(c.accent.copy(alpha = a))) }
+        Text("more", style = style, color = c.textFaint)
+    }
+}
+
+/** A channel's name and watch time, over its square. */
+@Composable
+private fun SquareTip(channel: ChannelTime) {
+    val c = LocalAnalytics.current
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(c.text)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        Text(channel.name, style = AnalyticsText.small.copy(fontWeight = FontWeight.SemiBold), color = c.onText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            "${formatWatchTime(channel.watchedMs)} · ${videoCount(channel.videos)}",
+            style = AnalyticsText.caption,
+            color = c.onText.copy(alpha = 0.8f),
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * [content] just over [anchor] (or just under it, when there's no room over it), and as near
+ * its middle as the space allows: all of it in the space, which is where [anchor] is measured.
+ */
+@Composable
+private fun TipAt(anchor: Rect, modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { measurables, constraints ->
+        val tip = measurables.first().measure(constraints.copy(minWidth = 0, minHeight = 0))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            val gap = 6.dp.toPx()
+            val x = (anchor.center.x - tip.width / 2f).roundToInt().coerceIn(0, max(0, constraints.maxWidth - tip.width))
+            val over = anchor.top - gap - tip.height
+            val y = if (over >= 0f) over.roundToInt() else (anchor.bottom + gap).roundToInt().coerceAtMost(max(0, constraints.maxHeight - tip.height))
+            tip.place(x, y)
+        }
+    }
+}
 
 // --- Categories, and subscriptions ---------------------------------------------------------------
 
@@ -496,7 +747,10 @@ private fun ShareTile(color: Color, label: String, ms: Long, dimmed: Boolean, on
 
 // --- Channels to subscribe to, and to unsubscribe from -----------------------------------------
 
-/** The channels you came back to without subscribing: a tile for each, with Subscribe. Tapping a tile opens the channel. */
+/**
+ * Every channel you came back to without subscribing, the most watched first: a tile for each,
+ * with Subscribe, in a row that scrolls sideways. Tapping a tile opens the channel.
+ */
 @Composable
 private fun WorthSubscribingCard(
     channels: List<ChannelTime>,
@@ -507,8 +761,8 @@ private fun WorthSubscribingCard(
 ) {
     val times = WatchStats.MIN_VIDEOS_TO_SUBSCRIBE.let { if (it == 2) "twice" else "$it times" }
     AnalyticsCard(Modifier.fillMaxWidth()) {
-        CardHeader("Worth subscribing to?", "Channels you came back to at least $times")
-        ChannelGrid(channels, wide, Modifier.padding(top = 16.dp)) { ch, m ->
+        CardHeader("Worth subscribing to?", "Channels you came back to at least $times · ${channels.size}")
+        ChannelRow(channels, key = { it.key }, wide, Modifier.padding(top = 16.dp)) { ch, m ->
             val avatar = avatars[ch.key]
             ChannelTile(
                 name = ch.name,
@@ -519,6 +773,7 @@ private fun WorthSubscribingCard(
                 outlined = false,
                 onAction = { onSubscribe(ch) },
                 onOpen = ch.url?.let { url -> { onOpenChannel(Channel(url, ch.name, avatar)) } },
+                twoLineName = true,
                 modifier = m,
             )
         }
@@ -556,13 +811,16 @@ private fun NotWatchedCard(channels: List<Channel>, wide: Boolean, onUnsubscribe
     }
 }
 
+/** Room between channels' tiles. */
+private val TileSpacing = 12.dp
+
 /** [items] as tiles, five to a row (two on a phone), each row as tall as its tallest. */
 @Composable
 private fun <T> ChannelGrid(items: List<T>, wide: Boolean, modifier: Modifier, tile: @Composable (T, Modifier) -> Unit) {
     val columns = if (wide) 5 else 2
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(TileSpacing)) {
         items.chunked(columns).forEach { row ->
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(TileSpacing)) {
                 row.forEach { tile(it, Modifier.weight(1f).fillMaxHeight()) }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -570,7 +828,100 @@ private fun <T> ChannelGrid(items: List<T>, wide: Boolean, modifier: Modifier, t
     }
 }
 
-/** A channel's tile: its picture, name and [line], and a button (Subscribe, Unsubscribe) at the bottom. Tapping the rest opens the channel. */
+/**
+ * [items] as tiles in a row that scrolls sideways, five to the width (two on a phone). When
+ * there are more, a part of the next one shows too, and while some are past an edge, that
+ * edge fades out and has a round arrow that scrolls a row's worth on.
+ */
+@Composable
+private fun <T> ChannelRow(items: List<T>, key: (T) -> Any, wide: Boolean, modifier: Modifier, tile: @Composable (T, Modifier) -> Unit) {
+    val columns = if (wide) 5 else 2
+    val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val width = if (items.size > columns) {
+            (maxWidth - TileSpacing * columns) / (columns + 0.4f)
+        } else {
+            (maxWidth - TileSpacing * (columns - 1)) / columns
+        }
+        val page = with(LocalDensity.current) { ((width + TileSpacing) * columns).toPx() }
+        // The tiles fade out at an edge with more past it. Not by painting the card's colour
+        // over them: the card is see-through.
+        val fadeStart by animateFloatAsState(if (state.canScrollBackward) 1f else 0f, label = "start fade")
+        val fadeEnd by animateFloatAsState(if (state.canScrollForward) 1f else 0f, label = "end fade")
+        LazyRow(
+            Modifier
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    val edge = RowFade.toPx()
+                    if (fadeStart > 0f) {
+                        drawRect(
+                            Brush.horizontalGradient(0f to Color.Black.copy(alpha = 1f - fadeStart), 1f to Color.Black, startX = 0f, endX = edge),
+                            size = Size(edge, size.height),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                    if (fadeEnd > 0f) {
+                        drawRect(
+                            Brush.horizontalGradient(0f to Color.Black, 1f to Color.Black.copy(alpha = 1f - fadeEnd), startX = size.width - edge, endX = size.width),
+                            topLeft = Offset(size.width - edge, 0f),
+                            size = Size(edge, size.height),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                },
+            state = state,
+            horizontalArrangement = Arrangement.spacedBy(TileSpacing),
+        ) {
+            items(items, key = key) { tile(it, Modifier.width(width)) }
+        }
+        Box(Modifier.matchParentSize()) {
+            RowEdge(state.canScrollBackward, forward = false, Modifier.align(Alignment.CenterStart)) { scope.launch { state.animateScrollBy(-page) } }
+            RowEdge(state.canScrollForward, forward = true, Modifier.align(Alignment.CenterEnd)) { scope.launch { state.animateScrollBy(page) } }
+        }
+    }
+}
+
+/** How far in from a [ChannelRow]'s edge its tiles fade out, when there are more past it. */
+private val RowFade = 72.dp
+
+/** An edge of a [ChannelRow] with more past it: its round arrow scrolls on. */
+@Composable
+private fun RowEdge(visible: Boolean, forward: Boolean, modifier: Modifier, onScroll: () -> Unit) {
+    val c = LocalAnalytics.current
+    AnimatedVisibility(visible, modifier.fillMaxHeight(), enter = fadeIn(), exit = fadeOut()) {
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .width(RowFade),
+            contentAlignment = if (forward) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier
+                    .shadow(4.dp, CircleShape)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(c.control)
+                    .clickable(role = Role.Button, onClick = onScroll),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (forward) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = if (forward) "More channels" else "Back to the first channels",
+                    tint = c.text,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * A channel's tile: its picture, name and [line], and a button (Subscribe, Unsubscribe) at the
+ * bottom. Tapping the rest opens the channel. [twoLineName] keeps room for a second line of the
+ * name, so that tiles in a row that scrolls, which can't measure each other, are all as tall.
+ */
 @Composable
 private fun ChannelTile(
     name: String,
@@ -582,6 +933,7 @@ private fun ChannelTile(
     onAction: () -> Unit,
     onOpen: (() -> Unit)?,
     modifier: Modifier,
+    twoLineName: Boolean = false,
 ) {
     val c = LocalAnalytics.current
     Column(
@@ -598,11 +950,22 @@ private fun ChannelTile(
             style = AnalyticsText.body.copy(fontWeight = FontWeight.SemiBold),
             color = c.text,
             textAlign = TextAlign.Center,
+            minLines = if (twoLineName) 2 else 1,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 10.dp),
         )
-        if (line != null) Text(line, style = numberStyle(12.sp, FontWeight.Medium), color = c.textMuted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+        if (line != null) {
+            Text(
+                line,
+                style = numberStyle(12.sp, FontWeight.Medium),
+                color = c.textMuted,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
         Spacer(Modifier.weight(1f).heightIn(min = 12.dp))
         PillButton(action, onClick = onAction, outlined = outlined)
     }
