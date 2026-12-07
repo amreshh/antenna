@@ -16,7 +16,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material.icons.filled.MoreVert
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -40,7 +39,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.FilterChip
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -48,7 +46,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -138,7 +135,7 @@ fun FeedTab(
     // with no way to pick another. One you've unsubscribed from since counts as none.
     val wide = isWideWindow()
     val selected = picked?.takeIf { url -> wide && channels.any { it.url == url } }
-    /** Shorts instead of the other videos (the chips above the feed). */
+    /** Shorts instead of the other videos (the pill above the feed). */
     var showShorts by rememberSaveable { mutableStateOf(false) }
 
     // Channels with an upload you haven't seen get a blue dot in the list. The channel open in
@@ -285,7 +282,7 @@ private fun ChannelList(
                 Text(sort.label, style = MaterialTheme.typography.titleSmall)
                 Icon(Icons.Default.ArrowDropDown, contentDescription = "Sort channels")
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            GlassMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 ChannelSort.entries.forEach { option ->
                     DropdownMenuItem(
                         text = { Text(option.label) },
@@ -393,7 +390,7 @@ private fun NewUploadsDot(ring: Color, modifier: Modifier = Modifier) {
 }
 
 /**
- * The feed, newest first: its videos, or its Shorts (picked in the chips above, when there are
+ * The feed, newest first: its videos, or its Shorts (picked in the pill above, when there are
  * any), with the refresh progress and any errors at the top. [onVideoShown] hears of each
  * video as it comes on screen (to fill in its length). With a channel picked, [more] is its
  * Videos tab: the end of its videos coming on screen loads more of them ([onLoadMore]).
@@ -418,7 +415,7 @@ private fun FeedGrid(
     modifier: Modifier,
 ) {
     val bars = LocalBars.current
-    // The picked channel and the Videos / Shorts chips stay in place above the list, below the
+    // The picked channel and the Videos / Shorts pill stay in place above the list, below the
     // top bar: the list scrolls under them no further, so the bar stays clear.
     val above = channel != null || shorts.isNotEmpty()
     RefreshBox(isRefreshing = state.refreshing, onRefresh = onRefresh, modifier = modifier) {
@@ -559,12 +556,20 @@ private fun LazyGridScope.feedStatus(state: FeedUiState, inset: Dp) {
     }
 }
 
-/** Videos or Shorts: the feed shows one or the other, so Shorts don't crowd out the rest. */
+/**
+ * Videos or Shorts: the feed shows one or the other, so Shorts don't crowd out the rest. A
+ * glass pill like the Analytics tab's parts, in its colours.
+ */
 @Composable
 private fun VideosOrShorts(showShorts: Boolean, onShowShorts: (Boolean) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = !showShorts, onClick = { onShowShorts(false) }, label = { Text("Videos") })
-        FilterChip(selected = showShorts, onClick = { onShowShorts(true) }, label = { Text("Shorts") })
+    CompositionLocalProvider(LocalAnalytics provides analyticsColors()) {
+        PillTabs(
+            options = listOf(false, true),
+            selected = showShorts,
+            onSelect = onShowShorts,
+            label = { shorts -> if (shorts) "Shorts" else "Videos" },
+            modifier = modifier.padding(vertical = 4.dp),
+        )
     }
 }
 
@@ -585,7 +590,7 @@ fun ChannelsScreen(vm: FeedViewModel, onBack: () -> Unit) {
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val app = context.applicationContext
-        vm.exportTakeout(uri) { message -> Toast.makeText(app, message, Toast.LENGTH_LONG).show() }
+        vm.exportTakeout(uri) { message -> GlassToast.show(message, long = true) }
     }
     var menu by remember { mutableStateOf(false) }
 
@@ -593,7 +598,7 @@ fun ChannelsScreen(vm: FeedViewModel, onBack: () -> Unit) {
         if (uri == null) return@rememberLauncherForActivityResult
         // The application context: the import can outlive this screen.
         val app = context.applicationContext
-        vm.importTakeout(uri) { message -> Toast.makeText(app, message, Toast.LENGTH_LONG).show() }
+        vm.importTakeout(uri) { message -> GlassToast.show(message, long = true) }
     }
 
     GlassScaffold(
@@ -618,7 +623,7 @@ fun ChannelsScreen(vm: FeedViewModel, onBack: () -> Unit) {
                     })
                     Box(Modifier.padding(start = 8.dp)) {
                         GlassIconButton(Icons.Default.MoreVert, contentDescription = "More options", onClick = { menu = true })
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        GlassMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(
                                 text = { Text("Export as CSV") },
                                 enabled = channels.isNotEmpty(),

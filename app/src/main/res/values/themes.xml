@@ -5,4 +5,11 @@
     <style name="Theme.Antenna" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@android:color/white</item>
     </style>
+
+    <!-- The window of the app's glass toasts (GlassToast.kt), over the dialog theme: see-through,
+         as Android blurs only behind a window that is, and not dimming what's behind it. -->
+    <style name="GlassToastWindow">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
 </resources>

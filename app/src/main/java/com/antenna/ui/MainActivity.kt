@@ -6,7 +6,6 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.content.res.Configuration
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -161,6 +160,10 @@ class MainActivity : ComponentActivity() {
                                 showFullscreenButton = player.userFullscreen || !autoFullscreen,
                             )
                         }
+                        // Over everything: the app's look stops at Android's navigation bar.
+                        NavigationBarBackground()
+                        // Over the dock, or lower where the player covers it.
+                        GlassToastHost(lift = if (open && player.expanded) ToastLow else ToastOverDock)
                     }
                 }
             }
@@ -202,7 +205,7 @@ class MainActivity : ComponentActivity() {
         val url = link?.let(::videoIdOf)?.let(::watchUrl)
         val startMs = link?.let { startSeconds(it.toUri()) }?.times(1000)
         when {
-            url == null -> Toast.makeText(this, "Not a YouTube video link", Toast.LENGTH_SHORT).show()
+            url == null -> GlassToast.show("Not a YouTube video link")
             fromAnotherVideo -> player.openLink(url, OpenSource.Link, startMs = startMs)
             else -> player.open(url, OpenSource.Link, startMs = startMs)
         }
@@ -379,7 +382,7 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, channel: Channel?, 
                                 val history = WatchHistoryStore.get(context)
                                 val removed = WatchLaterStore.get(context).removeWatched { history.entryFor(it.url)?.isWatched == true }
                                 val message = if (removed == 0) "No watched videos to remove" else "Removed $removed watched video${if (removed == 1) "" else "s"}"
-                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                GlassToast.show(message)
                             })
                             Tab.ForYou, Tab.Analytics -> Unit
                         }

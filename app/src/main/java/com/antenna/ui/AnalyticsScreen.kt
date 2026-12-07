@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -223,8 +222,9 @@ private fun AnalyticsPage(onOpenChannel: (Channel) -> Unit, modifier: Modifier) 
     // Tapping Analytics again: back to the top.
     val scrollToTop = LocalScrollToTop.current
     LaunchedEffect(list, scrollToTop) { scrollToTop.collect { list.animateScrollToItem(0) } }
-    // Something new picked: show what's picked at the top, and the new numbers. (Not when a
-    // pick is taken off: that keeps you where you are.)
+    // Something new picked: back to the top, to the new numbers (and to what's picked, where
+    // that isn't pinned under the top bar). Not when a pick is taken off: that keeps you where
+    // you are.
     val seen = remember { HashSet(n.filters) }
     LaunchedEffect(n.filters) {
         if (!seen.containsAll(n.filters)) list.scrollToItem(0)
@@ -233,14 +233,31 @@ private fun AnalyticsPage(onOpenChannel: (Channel) -> Unit, modifier: Modifier) 
     }
     CoversTopBar(list)
     val side = if (wide) 24.dp else 16.dp
+    // The parts, the range and the picks stay in sight under the top bar, on its glass, as the
+    // cards scroll under them: to change them without going back up. Not where the window is
+    // short (a phone on its side): there they'd leave little room for the cards.
+    val pinned = !isShortWindow()
+    if (pinned) {
+        val colors = LocalAnalytics.current
+        UnderTopBar {
+            CompositionLocalProvider(LocalAnalytics provides colors) {
+                Column(Modifier.padding(start = side, end = side, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(CardGap)) {
+                    Header(section, pickSection, range, pickRange, scopeOf(n, zoomLabel), wide)
+                    if (n.filters.isNotEmpty()) FilterBar(n.filters, onOpenChannel, onRemove = unpick)
+                }
+            }
+        }
+    }
     LazyColumn(
         modifier,
         state = list,
         contentPadding = barsPadding(horizontal = side, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(CardGap),
     ) {
-        item(key = "head") { Header(section, pickSection, range, pickRange, scopeOf(n, zoomLabel), wide) }
-        if (n.filters.isNotEmpty()) item(key = "filters") { FilterBar(n.filters, onOpenChannel, onRemove = unpick) }
+        if (!pinned) {
+            item(key = "head") { Header(section, pickSection, range, pickRange, scopeOf(n, zoomLabel), wide) }
+            if (n.filters.isNotEmpty()) item(key = "filters") { FilterBar(n.filters, onOpenChannel, onRemove = unpick) }
+        }
         when {
             n.all.videos == 0 -> item(key = "none") { NoteCard("Nothing watched in the last ${n.range.days} days. A longer range shows more.") }
             n.forCard(Kind.Day).videos == 0 -> item(key = "none") { NoteCard("None of your videos match all of these. Take one off to see more.") }
@@ -288,12 +305,12 @@ private val FiltersSaver = listSaver<List<StatsFilter>, String>(
 
 internal val shortDate: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d")
 
-/** What the numbers cover: "230 videos since Nov 22 · this phone"; zoomed in the chart, the stretch it shows ([zoom]). */
+/** What the numbers cover: "230 videos since Nov 22 · this device"; zoomed in the chart, the stretch it shows ([zoom]). */
 private fun scopeOf(n: Analytics, zoom: String?): String {
     val videos = if (n.filters.isEmpty() && n.hours == null) videoCount(n.all.videos) else "${n.shown.videos} of ${videoCount(n.all.videos)}"
-    if (zoom != null) return "$videos · $zoom, as zoomed in the chart · this phone"
+    if (zoom != null) return "$videos · $zoom, as zoomed in the chart · this device"
     val since = n.firstWatched?.let { " since ${Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(shortDate)}" }.orEmpty()
-    return "$videos$since · this phone"
+    return "$videos$since · this device"
 }
 
 /** The parts of the tab, and the range with what it covers: in a row on a wide screen, the range under the parts on a phone. */
@@ -334,38 +351,8 @@ private fun Header(
 
 /** Habits · Content · Discovery: the one shown filled with the data's blue. */
 @Composable
-private fun SectionTabs(section: AnalyticsSection, onSection: (AnalyticsSection) -> Unit, modifier: Modifier = Modifier, fill: Boolean = false) {
-    val c = LocalAnalytics.current
-    Row(
-        modifier
-            .clip(CircleShape)
-            .background(c.surface)
-            .cardRim(CircleShape, c)
-            .padding(4.dp)
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        AnalyticsSection.entries.forEach { s ->
-            val on = s == section
-            Box(
-                (if (fill) Modifier.weight(1f) else Modifier)
-                    .clip(CircleShape)
-                    .background(if (on) c.accent else Color.Transparent)
-                    .selectable(selected = on, role = Role.Tab, onClick = { onSection(s) })
-                    .heightIn(min = 44.dp)
-                    .padding(horizontal = 20.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    s.label,
-                    style = AnalyticsText.body.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium),
-                    color = if (on) c.onAccent else c.textSecondary,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
+private fun SectionTabs(section: AnalyticsSection, onSection: (AnalyticsSection) -> Unit, modifier: Modifier = Modifier, fill: Boolean = false) =
+    PillTabs(AnalyticsSection.entries, section, onSection, label = { it.label }, modifier = modifier, fill = fill)
 
 /** 7 d · 30 d · All: the range every card follows. */
 @Composable

@@ -10,6 +10,7 @@ import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -39,26 +41,15 @@ internal fun FrostedDialog(
     title: @Composable (() -> Unit)? = null,
     text: @Composable (() -> Unit)? = null,
 ) {
-    val dark = isSystemInDarkTheme()
-    val blurred = windowBlurOn()
     val shape = AlertDialogDefaults.shape
     val colors = MaterialTheme.colorScheme
-    // Over the blur, just dark enough (in dark mode) for white text over a bright thumbnail:
-    // more, and the colours behind turn to grey.
-    val glass = colors.surface.copy(alpha = if (!blurred) 0.94f else if (dark) 0.3f else 0.5f)
-    val frost = Brush.verticalGradient(
-        listOf(Color.White.copy(alpha = if (dark) 0.08f else 0.4f), Color.White.copy(alpha = if (dark) 0.03f else 0.2f)),
-    )
     AlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = {
             RoundBlurCorners()
             confirmButton()
         },
-        modifier = Modifier
-            .background(glass, shape)
-            .background(frost, shape)
-            .border(1.dp, Color.White.copy(alpha = if (dark) 0.14f else 0.6f), shape),
+        modifier = Modifier.frost(shape, frostColors(windowBlurOn())),
         dismissButton = dismissButton,
         title = title,
         text = text,
@@ -77,6 +68,35 @@ internal fun FrostedDialog(
         ),
     )
 }
+
+/**
+ * The frost on the app's dialogs and menus, over the blur behind their windows: the page's own
+ * colour, see-through ([tint]: just dark enough, in dark mode, for white text over a bright
+ * thumbnail; more, and the colours behind turn to grey), a white [sheen], strongest at the top,
+ * and a light [rim].
+ */
+@Immutable
+internal class Frost(val tint: Color, val sheen: Brush, val rim: Color)
+
+/**
+ * The [Frost] for now: nearly solid where there's no blur ([blurred] false), so the text on it
+ * stays readable over busy thumbnails.
+ */
+@Composable
+internal fun frostColors(blurred: Boolean): Frost {
+    val dark = isSystemInDarkTheme()
+    return Frost(
+        tint = MaterialTheme.colorScheme.surface.copy(alpha = if (!blurred) 0.94f else if (dark) 0.3f else 0.5f),
+        sheen = Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = if (dark) 0.08f else 0.4f), Color.White.copy(alpha = if (dark) 0.03f else 0.2f)),
+        ),
+        rim = Color.White.copy(alpha = if (dark) 0.14f else 0.6f),
+    )
+}
+
+/** [frost] in [shape], over the blur behind a window of its own (a dialog, a menu). */
+internal fun Modifier.frost(shape: Shape, frost: Frost): Modifier =
+    background(frost.tint, shape).background(frost.sheen, shape).border(1.dp, frost.rim, shape)
 
 /**
  * Keeps the blur's corners rounded, working around Compose 1.13. Android takes the corners

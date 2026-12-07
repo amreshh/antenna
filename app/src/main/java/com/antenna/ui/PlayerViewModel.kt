@@ -11,7 +11,6 @@ import android.app.Application
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
-import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -872,7 +871,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         }
     }
 
-    private fun toast(message: String) = Toast.makeText(app, message, Toast.LENGTH_SHORT).show()
+    private fun toast(message: String) = GlassToast.show(message)
 }
 
 private fun String.sameVideoAs(other: String?): Boolean =

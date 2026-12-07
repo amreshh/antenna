@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.widget.Toast
 import androidx.core.net.toUri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -141,7 +140,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     "Videos come from YouTube through NewPipeExtractor, and play straight from their stream " +
                         "URLs, so YouTube's ads are never loaded. Sponsor segments are crowdsourced by " +
                         "sponsor.ajay.app (CC BY-NC-SA 4.0). Your history, subscriptions and stats stay on " +
-                        "this phone. Not affiliated with YouTube or Google.",
+                        "this device. Not affiliated with YouTube or Google.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
@@ -166,7 +165,7 @@ private fun openLink(context: Context, url: String) {
     try {
         context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
     } catch (_: ActivityNotFoundException) {
-        Toast.makeText(context, "No app can open this link", Toast.LENGTH_SHORT).show()
+        GlassToast.show("No app can open this link")
     }
 }
 
