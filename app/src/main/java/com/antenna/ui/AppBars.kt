@@ -82,6 +82,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -148,15 +149,29 @@ internal fun GlassTopBar(
                     },
             )
         }
-        TopBarLayout(
-            Modifier
-                .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                .heightIn(min = BarHeight)
-                .padding(horizontal = 12.dp),
-            start,
-            search,
-            actions,
-        )
+        Column {
+            TopBarLayout(
+                Modifier
+                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .heightIn(min = BarHeight)
+                    .padding(horizontal = 12.dp),
+                start,
+                search,
+                actions,
+            )
+            // What the screen put under the bar (Analytics' parts and range), on the same glass.
+            val row = LocalTopBarRow.current
+            val under = row?.content
+            if (under != null) {
+                val density = LocalDensity.current
+                Box(
+                    Modifier
+                        .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
+                        .onSizeChanged { row.height = with(density) { it.height.toDp() } },
+                ) { under() }
+                DisposableEffect(row) { onDispose { row.height = 0.dp } }
+            }
+        }
     }
 }
 
@@ -214,9 +229,7 @@ internal fun GlassIconButton(icon: ImageVector, contentDescription: String, onCl
         modifier
             .minimumInteractiveComponentSize()
             .size(40.dp)
-            .clip(CircleShape)
-            .background(glass.control)
-            .glassRim(CircleShape, glass)
+            .glassSurface(CircleShape, glass)
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -232,9 +245,7 @@ internal fun GlassTextButton(text: String, onClick: () -> Unit) {
         Modifier
             .minimumInteractiveComponentSize()
             .heightIn(min = 40.dp)
-            .clip(CircleShape)
-            .background(glass.control)
-            .glassRim(CircleShape, glass)
+            .glassSurface(CircleShape, glass)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
@@ -314,9 +325,7 @@ internal fun SearchField(vm: SearchViewModel, anchor: SearchAnchor, onSearch: ()
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = SearchFieldHeight)
-                        .clip(CircleShape)
-                        .background(glass.control)
-                        .glassRim(CircleShape, glass)
+                        .glassSurface(CircleShape, glass)
                         .padding(start = 14.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -418,6 +427,9 @@ private val DockPadding = 5.dp
 
 /** Under the dock, and on a phone beside it. */
 private val DockMargin = 12.dp
+
+/** How far the dock reaches up from Android's navigation bar: the toasts keep above it. */
+internal val DockReach = DockMargin + DockTabHeight + DockPadding * 2
 
 /**
  * The tabs along the bottom, as a glass dock floating in the middle (the screen scrolls on under

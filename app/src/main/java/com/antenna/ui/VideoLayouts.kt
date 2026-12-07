@@ -7,14 +7,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
-import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.materialIcon
 import androidx.compose.material.icons.materialPath
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -197,7 +195,7 @@ internal fun VideoMenu(item: VideoItem, moreOptions: MenuOptions? = null) {
         IconButton(onClick = { open = true }) {
             Icon(Icons.Default.MoreVert, contentDescription = "More options")
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        GlassMenu(expanded = open, onDismissRequest = { open = false }) {
             val saved = remember { watchLater.contains(item.url) }
             DropdownMenuItem(
                 text = { Text(if (saved) "Remove from Watch later" else "Save to Watch later") },
@@ -205,7 +203,7 @@ internal fun VideoMenu(item: VideoItem, moreOptions: MenuOptions? = null) {
                 onClick = {
                     open = false
                     val now = watchLater.toggle(item)
-                    Toast.makeText(context, if (now) "Saved to Watch later" else "Removed from Watch later", Toast.LENGTH_SHORT).show()
+                    GlassToast.show(if (now) "Saved to Watch later" else "Removed from Watch later")
                 },
             )
             moreOptions?.invoke(item) { open = false }

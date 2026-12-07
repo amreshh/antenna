@@ -5,15 +5,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import android.view.Gravity
-import android.view.WindowInsetsController
-import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import android.annotation.SuppressLint
@@ -29,7 +23,6 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import com.antenna.data.videoIdOf
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
@@ -62,8 +55,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedIconToggleButton
-import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -236,7 +228,7 @@ internal fun PlayerSheet(
             try {
                 context.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
             } catch (_: ActivityNotFoundException) {
-                Toast.makeText(context, "No app can open this link", Toast.LENGTH_SHORT).show()
+                GlassToast.show("No app can open this link")
             }
         }
     }
@@ -299,7 +291,7 @@ internal fun PlayerSheet(
         }
     }
 
-    val background = MaterialTheme.colorScheme.background
+    val glass = glassColors()
     val miniBackground = MaterialTheme.colorScheme.surfaceContainerHigh
     val insets = WindowInsets.safeDrawing
     val navigationBars = WindowInsets.navigationBars
@@ -322,8 +314,9 @@ internal fun PlayerSheet(
 
     Layout(
         contents = listOf(
-            // The sheet's background. It also takes the touches the rest doesn't, so they
-            // don't reach the tabs underneath.
+            // The sheet's background: full size, the app's page with its colour fields, like
+            // the tabs', which fade as it shrinks. It also takes the touches the rest doesn't,
+            // so they don't reach the tabs underneath.
             {
                 Box(
                     Modifier
@@ -333,10 +326,14 @@ internal fun PlayerSheet(
                         }
                         .drawBehind {
                             val mini = if (floating) Color.Black else miniBackground
-                            drawRect(if (fullscreen) Color.Black else lerp(background, mini, sheet.progress))
+                            drawRect(if (fullscreen) Color.Black else lerp(glass.page, mini, sheet.progress))
                         }
                         .sheetDrag(sheet),
-                )
+                ) {
+                    if (showDetails && !fullscreen) {
+                        ColourFields(Fields.Player, Modifier.graphicsLayer { alpha = fadeOut() })
+                    }
+                }
             },
             // The video: drag it down to minimize, or (minimized) tap it to bring it back.
             {
@@ -663,13 +660,20 @@ private fun SettingsMenu(
         SettingsPage.Quality -> 2 + qualities.size
         SettingsPage.Speed -> 1 + Speeds.size
     }
-    PlayerMenuWindow(anchor, height = PlayerMenuRowHeight * rows + 17.dp, onDismiss) { blurred, room ->
+    // Above ⚙ with its right edge at ⚙'s, or below it when it's too tall for the room above.
+    val host = LocalView.current.rootView
+    val density = LocalDensity.current
+    val place = with(density) {
+        val height = (PlayerMenuRowHeight * rows + 17.dp).roundToPx()
+        menuPlace(anchor, IntSize(host.width, host.height), height, PlayerMenuWidth.roundToPx(), 8.dp.roundToPx())
+    }
+    MenuWindow(place, PlayerMenuShape, PlayerMenuBlur, onDismiss) { blurred ->
         Surface(
             shape = PlayerMenuShape,
             color = if (blurred) PlayerMenuGlass else PlayerMenuSolid,
             contentColor = PlayerMenuText,
             border = PlayerMenuRim,
-            modifier = Modifier.width(PlayerMenuWidth).heightIn(max = room),
+            modifier = Modifier.width(PlayerMenuWidth).heightIn(max = with(density) { place.room.toDp() }),
         ) {
             // Scrolls when it's taller than its room (the speeds, on a phone held sideways).
             Column(
@@ -717,72 +721,6 @@ private fun SettingsMenu(
         }
     }
 }
-
-/**
- * The ⚙ menu's window: above [anchor] (⚙'s pill, in the window's pixels) with its right edge at
- * the anchor's, or below it when it's too tall for the room above ([menuPlace]); [height] is
- * about how tall it is. It's a window of its own so that the system can blur what's behind it:
- * the video, which the app can't blur itself, as it's drawn on a surface of its own, under the
- * app's window. [content] gets whether it's blurred and how tall it may be. Tapping outside it,
- * or Back, calls [onDismiss].
- */
-@Composable
-private fun PlayerMenuWindow(
-    anchor: IntRect,
-    height: Dp,
-    onDismiss: () -> Unit,
-    content: @Composable (blurred: Boolean, room: Dp) -> Unit,
-) {
-    val density = LocalDensity.current
-    val host = LocalView.current.rootView
-    val place = with(density) {
-        menuPlace(anchor, IntSize(host.width, host.height), height.roundToPx(), PlayerMenuWidth.roundToPx(), 8.dp.roundToPx())
-    }
-    // In fullscreen the system bars are hidden. The menu's window has the focus, so it decides
-    // whether they show: it keeps them hidden too.
-    val barsHidden = remember(host) { host.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.statusBars()) == false }
-    // Android puts a new dialog's window in the middle, and it gets to its place a frame later:
-    // until then it shows nothing, not even the blur.
-    var placed by remember { mutableStateOf(false) }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            // placed in the whole window's pixels, like the anchor
-            decorFitsSystemWindows = false,
-            backgroundBlurRadius = if (placed) PlayerMenuBlur else Dp.Unspecified,
-            // the blur takes the menu's rounded corners
-            windowShape = PlayerMenuShape,
-            // no dimming: the video plays on around it
-            scrimAlpha = 0f,
-        ),
-    ) {
-        val window = (LocalView.current.parent as DialogWindowProvider).window
-        SideEffect {
-            val attrs = window.attributes
-            if (!placed || attrs.gravity != place.gravity || attrs.x != place.x || attrs.y != place.y) {
-                attrs.gravity = place.gravity
-                attrs.x = place.x
-                attrs.y = place.y
-                attrs.windowAnimations = 0 // there at once, like a popup
-                window.attributes = attrs
-            }
-            if (barsHidden) {
-                window.insetsController?.run {
-                    systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    hide(android.view.WindowInsets.Type.systemBars())
-                }
-            }
-            placed = true
-        }
-        RoundBlurCorners()
-        Box(Modifier.alpha(if (placed) 1f else 0f)) {
-            content(windowBlurOn(), with(density) { place.room.toDp() })
-        }
-    }
-}
-
-/** Where the ⚙ menu's window goes: its gravity and offsets, and how tall it may be ([room]), in pixels. */
-internal data class MenuPlace(val gravity: Int, val x: Int, val y: Int, val room: Int)
 
 /**
  * Where the ⚙ menu goes in a [window] this big: [gap] above [anchor], growing upwards, with
@@ -1028,8 +966,7 @@ private fun AiLabelLine(label: AiLabel, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier
-                .clip(CircleShape)
-                .background(pageTint(darkAlpha = 0.11f, lightAlpha = 0.05f))
+                .glassSurface(CircleShape, glassColors())
                 .padding(start = 8.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1096,63 +1033,77 @@ private fun VideoDetails(
 
     DescriptionBox(state.stats, state.description, onLink)
 
-    Text(
-        "SponsorBlock",
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = 20.dp, bottom = 4.dp),
-    )
-    val segments = state.segments
-    when {
-        state.segmentsFailed -> Column {
-            Text("Couldn't reach SponsorBlock, so nothing is skipped in this video.")
-            TextButton(onClick = onRetrySegments, contentPadding = PaddingValues(0.dp)) { Text("Try again") }
-        }
-        segments == null -> Text("Looking up segments…")
-        segments.isEmpty() -> Text("No segments to skip in this video.")
-        else -> {
-            segments.forEach { seg ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { onSegmentClick(seg) }
-                        .padding(vertical = 8.dp),
-                ) {
-                    Text(
-                        "${SponsorCategory.labelFor(seg.category)}  " +
-                            "${formatDuration(seg.startMs / 1000).ifEmpty { "0:00" }} → " +
-                            formatDuration(seg.endMs / 1000),
-                    )
-                }
+    // What SponsorBlock skips, in a glass box like the description's.
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp)
+            .glassSurface(DetailsBoxShape, glassColors())
+            .padding(12.dp),
+    ) {
+        Text(
+            "SponsorBlock",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+        val segments = state.segments
+        when {
+            state.segmentsFailed -> Column {
+                Text("Couldn't reach SponsorBlock, so nothing is skipped in this video.")
+                TextButton(onClick = onRetrySegments, contentPadding = PaddingValues(0.dp)) { Text("Try again") }
             }
-            Text(
-                "Tap a segment to watch it instead of skipping.",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 4.dp),
-            )
+            segments == null -> Text("Looking up segments…")
+            segments.isEmpty() -> Text("No segments to skip in this video.")
+            else -> {
+                segments.forEach { seg ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSegmentClick(seg) }
+                            .padding(vertical = 8.dp),
+                    ) {
+                        Text(
+                            "${SponsorCategory.labelFor(seg.category)}  " +
+                                "${formatDuration(seg.startMs / 1000).ifEmpty { "0:00" }} → " +
+                                formatDuration(seg.endMs / 1000),
+                        )
+                    }
+                }
+                Text(
+                    "Tap a segment to watch it instead of skipping.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
         }
     }
 }
 
+/** The description's box, and SponsorBlock's under it. */
+private val DetailsBoxShape = RoundedCornerShape(16.dp)
+
 /**
- * Subscribe or Watch later, next to the channel: just its icon, in a circle outlined like the
- * page's other buttons, and filled in with the theme's colour while it's [on] (subscribed, or
- * the video's saved). [label] is what it is, for TalkBack, which also says whether it's on.
+ * Subscribe or Watch later, next to the channel: just its icon, in a round glass button like
+ * the top bar's, filled in with the theme's colour while it's [on] (subscribed, or the video's
+ * saved). [label] is what it is, for TalkBack, which also says whether it's on.
  */
 @Composable
 internal fun ToggleIcon(on: Boolean, onToggle: () -> Unit, icon: ImageVector, label: String) {
     val colors = MaterialTheme.colorScheme
-    OutlinedIconToggleButton(
-        checked = on,
-        onCheckedChange = { onToggle() },
-        colors = IconButtonDefaults.outlinedIconToggleButtonColors(
-            checkedContainerColor = colors.primary,
-            checkedContentColor = colors.onPrimary,
-        ),
-        // The grey outline of the page's other outlined buttons (an icon button's is the text colour).
-        border = if (on) null else ButtonDefaults.outlinedButtonBorder(enabled = true),
+    Box(
+        Modifier
+            .minimumInteractiveComponentSize()
+            .size(40.dp)
+            .then(
+                if (on) Modifier.clip(CircleShape).background(colors.primary)
+                else Modifier.glassSurface(CircleShape, glassColors()),
+            )
+            .toggleable(value = on, role = Role.Checkbox, onValueChange = { onToggle() }),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = label)
+        Icon(icon, contentDescription = label, tint = if (on) colors.onPrimary else LocalContentColor.current)
     }
 }
 
@@ -1181,12 +1132,10 @@ internal val SubscribedIcon: ImageVector by lazy {
     }
 }
 
-/** YouTube-style description: a tinted box with views and date, a few lines, tap for the rest. */
+/** YouTube-style description: a glass box with views and date, a few lines, tap for the rest. */
 @Composable
 private fun DescriptionBox(stats: String, description: Description?, onLink: (String) -> Unit) {
     val linkColor = MaterialTheme.colorScheme.primary
-    // About 10% white on black, like YouTube's.
-    val tint = pageTint(darkAlpha = 0.11f, lightAlpha = 0.05f)
     val text = remember(description, linkColor) { descriptionText(description, linkColor) }
     if (stats.isBlank() && text.isBlank()) return
     var expanded by rememberSaveable(text.text) { mutableStateOf(false) }
@@ -1201,8 +1150,7 @@ private fun DescriptionBox(stats: String, description: Description?, onLink: (St
         Modifier
             .fillMaxWidth()
             .padding(top = 12.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(tint)
+            .glassSurface(DetailsBoxShape, glassColors())
             .clickable { expanded = !expanded }
             .padding(12.dp),
     ) {

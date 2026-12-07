@@ -82,11 +82,12 @@ settings:
       - any-glob-to-any-file: [app/src/*/java/**/ui/Settings*.kt, app/src/*/java/**/data/Prefs.kt]
 
 # How all of it looks: the frosted glass, the bars along the top and bottom
-# (with the search box and the tabs), the theme and the dialogs.
+# (with the search box and the tabs), the theme, and the dialogs, menus and
+# toasts.
 look:
   - changed-files:
       - any-glob-to-any-file:
-          - app/src/*/java/**/ui/Glass.kt
+          - app/src/*/java/**/ui/Glass*.kt
           - app/src/*/java/**/ui/AppBars.kt
           - app/src/*/java/**/ui/Theme.kt
           - app/src/*/java/**/ui/FrostedDialog.kt

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -255,6 +257,52 @@ internal fun AnalyticsCard(
 /** Glass's rim on a card, or on the controls at the top: a hairline, lighter along the top. */
 internal fun Modifier.cardRim(shape: Shape, c: AnalyticsColors): Modifier =
     border(1.dp, Brush.verticalGradient(0f to c.cardRimTop, 0.35f to c.border, 1f to c.border), shape)
+
+/**
+ * A few [options] in a glass pill, the one [selected] filled with the data's blue: the
+ * Analytics tab's Habits · Content · Discovery, and the Subscriptions tab's Videos · Shorts.
+ * Each is as wide as its name ([label]), or with [fill] they share the pill's width (a phone's).
+ */
+@Composable
+internal fun <T> PillTabs(
+    options: List<T>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    label: (T) -> String,
+    modifier: Modifier = Modifier,
+    fill: Boolean = false,
+) {
+    val c = LocalAnalytics.current
+    Row(
+        modifier
+            .clip(CircleShape)
+            .background(c.surface)
+            .cardRim(CircleShape, c)
+            .padding(4.dp)
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEach { option ->
+            val on = option == selected
+            Box(
+                (if (fill) Modifier.weight(1f) else Modifier)
+                    .clip(CircleShape)
+                    .background(if (on) c.accent else Color.Transparent)
+                    .selectable(selected = on, role = Role.Tab, onClick = { onSelect(option) })
+                    .heightIn(min = 44.dp)
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label(option),
+                    style = AnalyticsText.body.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium),
+                    color = if (on) c.onAccent else c.textSecondary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
 
 /** A card's title, a line under it saying what it shows, and [trailing] on the right (a link, say). */
 @Composable

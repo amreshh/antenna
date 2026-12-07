@@ -1,6 +1,5 @@
 package com.antenna.ui
 
-import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -73,7 +71,7 @@ fun CleanupDialogs(vm: CleanupViewModel) {
             s,
             onRemove = { urls ->
                 vm.remove(urls)
-                Toast.makeText(context, "Removed ${urls.size} channel${if (urls.size == 1) "" else "s"}", Toast.LENGTH_SHORT).show()
+                GlassToast.show("Removed ${urls.size} channel${if (urls.size == 1) "" else "s"}")
             },
             onCancel = vm::cancel,
         )
@@ -175,7 +173,7 @@ private fun PeriodPicker(months: Int, onPick: (Int) -> Unit) {
             Text(PERIODS.firstOrNull { it.first == months }?.second ?: "$months months")
             Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose the period")
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        GlassMenu(expanded = open, onDismissRequest = { open = false }) {
             PERIODS.forEach { (m, label) ->
                 DropdownMenuItem(text = { Text(label) }, onClick = {
                     onPick(m)

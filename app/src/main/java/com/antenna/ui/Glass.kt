@@ -13,10 +13,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsEndWidth
+import androidx.compose.foundation.layout.windowInsetsStartWidth
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -33,11 +40,13 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -65,6 +74,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -137,6 +147,14 @@ internal fun glassColors(): GlassColors = if (isSystemInDarkTheme()) DarkGlass e
 /** Glass's rim: a hairline around [shape], lighter along the top. */
 internal fun Modifier.glassRim(shape: Shape, glass: GlassColors): Modifier =
     border(1.dp, Brush.verticalGradient(0f to glass.rimTop, 0.35f to glass.rim, 1f to glass.rim), shape)
+
+/**
+ * See-through glass in [shape] on the page: a faint fill inside glass's rim, not frosted (over
+ * the soft colour fields a blur would hardly show). The top bar's buttons and search box, and
+ * the player's buttons and boxes.
+ */
+internal fun Modifier.glassSurface(shape: Shape, glass: GlassColors): Modifier =
+    clip(shape).background(glass.control).glassRim(shape, glass)
 
 /**
  * The screen under the glass: what's drawn in [backdropSource] is kept in [layer] as well, for
@@ -294,7 +312,10 @@ internal fun Modifier.glassShadow(shape: Shape, color: Color, blur: Dp, offsetY:
 @Immutable
 internal data class ColourField(val color: Color, val alpha: Float, val x: Float, val y: Float, val size: Float, val blur: Float)
 
-/** Each screen's colour fields, from the design: its app screens at 1280 × 800, and Analytics' three parts. */
+/**
+ * Each screen's colour fields, from the design (its app screens at 1280 × 800, and Analytics'
+ * three parts), and the player's.
+ */
 internal object Fields {
     private val Blue = Color(0xFF2F6FE0)
     private val Violet = Color(0xFF7B4FE0)
@@ -331,6 +352,16 @@ internal object Fields {
         ColourField(Blue, 0.55f, x = 0.87f, y = 0.14f, size = 0.62f, blur = 0.115f),
         ColourField(Orange, 0.32f, x = 0.10f, y = 0.60f, size = 0.60f, blur = 0.125f),
         ColourField(Violet, 0.42f, x = 0.88f, y = 0.92f, size = 0.56f, blur = 0.12f),
+    )
+
+    /**
+     * The full-size player's: a glow around the video (top left on a big screen), and colour
+     * behind Up next and the details.
+     */
+    val Player = listOf(
+        ColourField(Blue, 0.50f, x = 0.28f, y = 0.30f, size = 0.60f, blur = 0.11f),
+        ColourField(Violet, 0.42f, x = 0.93f, y = 0.16f, size = 0.44f, blur = 0.10f),
+        ColourField(Teal, 0.30f, x = 0.55f, y = 1.0f, size = 0.48f, blur = 0.10f),
     )
 }
 
@@ -390,12 +421,66 @@ internal fun ScreenFields(fields: List<ColourField>) {
     }
 }
 
+// --- Android's navigation bar ---------------------------------------------------------------
+
+/**
+ * Android's navigation bar (or the taskbar), solid in the page's colour, over the whole app.
+ * The app is drawn under it and it's see-through, so what scrolls under it would show through,
+ * and the app's glass would reach outside the app. Taps on it don't reach what's hidden under
+ * it either. It's at the bottom, or at a side on a phone held sideways. The status bar stays
+ * see-through, like the app's own glass top bar under it.
+ */
+@Composable
+internal fun NavigationBarBackground() {
+    val bars = WindowInsets.navigationBars
+    val solid = Modifier
+        .background(glassColors().page)
+        .pointerInput(Unit) {
+            awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+        }
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsBottomHeight(bars).then(solid))
+        Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().windowInsetsStartWidth(bars).then(solid))
+        Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().windowInsetsEndWidth(bars).then(solid))
+    }
+}
+
 // --- The frame ------------------------------------------------------------------------------
 
 /** Whether a list is scrolled under the top bar: the bar is frosted then, and clear while nothing is. */
 @Stable
 internal class TopBarCover {
     var covered by mutableStateOf(false)
+}
+
+/**
+ * A row a screen puts under the top bar's own, on its glass ([content], set by [UnderTopBar]):
+ * it stays there while the screen scrolls under it, as Analytics' parts and range do. The top
+ * bar says how tall it is ([height]).
+ */
+@Stable
+internal class TopBarRow {
+    var content by mutableStateOf<(@Composable () -> Unit)?>(null)
+    var height by mutableStateOf(0.dp)
+}
+
+/** The [TopBarRow] of the [GlassScaffold] this is in. */
+internal val LocalTopBarRow = staticCompositionLocalOf<TopBarRow?> { null }
+
+/**
+ * Puts [content] under the top bar's row, on its glass, while this is shown: the screen's lists
+ * start below it ([LocalBars]), and scroll on under it. It's composed in the top bar, so it
+ * gets the top bar's composition locals, not the screen's: [content] provides what it needs.
+ */
+@Composable
+internal fun UnderTopBar(content: @Composable () -> Unit) {
+    val row = LocalTopBarRow.current ?: return
+    val current = rememberUpdatedState(content)
+    DisposableEffect(row) {
+        val shown: @Composable () -> Unit = { current.value() }
+        row.content = shown
+        onDispose { if (row.content === shown) row.content = null }
+    }
 }
 
 /**
@@ -458,37 +543,41 @@ internal fun GlassScaffold(
 ) {
     val backdrop = rememberBackdrop()
     val cover = remember { TopBarCover() }
+    val row = remember { TopBarRow() }
     val override = remember { FieldsOverride() }
     var barBottom by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
-    Box(Modifier.fillMaxSize()) {
-        Scaffold(
-            topBar = {
-                Box(Modifier.onGloballyPositioned { barBottom = with(density) { (it.positionInRoot().y + it.size.height).toDp() } }) {
-                    topBar(backdrop, cover.covered)
-                }
-            },
-            bottomBar = { bottomBar(backdrop) },
-            containerColor = Color.Transparent,
-            contentColor = MaterialTheme.colorScheme.onBackground,
-        ) { padding ->
-            val direction = LocalLayoutDirection.current
-            Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
-                ColourFields(override.fields ?: fields)
-                CompositionLocalProvider(
-                    LocalBars provides Bars(padding.calculateTopPadding(), padding.calculateBottomPadding(), cover),
-                    LocalFieldsOverride provides override,
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .padding(start = padding.calculateStartPadding(direction), end = padding.calculateEndPadding(direction)),
+    CompositionLocalProvider(LocalTopBarRow provides row) {
+        Box(Modifier.fillMaxSize()) {
+            Scaffold(
+                topBar = {
+                    Box(Modifier.onGloballyPositioned { barBottom = with(density) { (it.positionInRoot().y + it.size.height).toDp() } }) {
+                        topBar(backdrop, cover.covered)
+                    }
+                },
+                bottomBar = { bottomBar(backdrop) },
+                containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onBackground,
+            ) { padding ->
+                val direction = LocalLayoutDirection.current
+                Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
+                    ColourFields(override.fields ?: fields)
+                    CompositionLocalProvider(
+                        LocalBars provides Bars(padding.calculateTopPadding(), padding.calculateBottomPadding(), cover),
+                        LocalFieldsOverride provides override,
                     ) {
-                        content()
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(start = padding.calculateStartPadding(direction), end = padding.calculateEndPadding(direction)),
+                        ) {
+                            content()
+                        }
                     }
                 }
             }
+            // Under the search box: over the row a screen put under the bar, if any.
+            overlay(backdrop, barBottom - row.height)
         }
-        overlay(backdrop, barBottom)
     }
 }

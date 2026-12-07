@@ -147,9 +147,10 @@
   months to 5 years), each with its reason, before removing anything. Untick a channel to keep
   it; channels that couldn't be checked are always kept. Once YouTube starts limiting requests,
   the rest aren't asked (they count as not checked).
-- **Analytics** tab: what your watch history says, worked out on the phone, in three parts:
+- **Analytics** tab: what your watch history says, worked out on the device, in three parts:
   Habits, Content and Discovery (it opens on the one you looked at last). At the top, a range
-  (7 days, 30 days or all time) that every card follows, and what the numbers cover.
+  (7 days, 30 days or all time) that every card follows, and what the numbers cover. These, and
+  what you've picked, stay under the top bar as the cards scroll (unless the window is short).
   **Habits**: your watch time, with its sittings, the daily average, the change on the days
   before (once the history goes back that far), the busiest day and the hour you usually watch;
   under it one chart, by day from the first day watched in the range, with a dashed line at the
@@ -187,8 +188,10 @@
   screen.
 - **Frosted glass:** the tabs float at the bottom in a glass dock, and the top bar turns to
   glass once a list scrolls under it; both blur what's behind them, as do the search
-  suggestions and the dialogs, and the Analytics cards are glass too. Behind it all are soft
-  colours, different on each tab, light or dark with the phone's setting.
+  suggestions, the dialogs, the menus and the app's messages (Saved to Watch later and the
+  like), and the Analytics cards and the player's boxes are glass too. Behind it all are soft
+  colours, different on each tab, light or dark with the device's setting. Android's
+  navigation bar stays solid.
 
 | | | |
 |---|---|---|
