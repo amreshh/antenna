@@ -29,6 +29,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -341,7 +342,8 @@ internal fun VideoThumbnail(item: VideoItem, entry: WatchEntry?, modifier: Modif
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        val duration = formatDuration(item.durationSeconds)
+        // Its length, or, live now, YouTube's red LIVE (a stream has no length).
+        val duration = if (item.isLive) "LIVE" else formatDuration(item.durationSeconds)
         if (duration.isNotEmpty()) {
             Text(
                 duration,
@@ -350,7 +352,7 @@ internal fun VideoThumbnail(item: VideoItem, entry: WatchEntry?, modifier: Modif
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(bottom = 6.dp, end = 4.dp)
-                    .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                    .background(if (item.isLive) LiveRed else Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
                     .padding(horizontal = 4.dp, vertical = 1.dp),
             )
         }
@@ -358,6 +360,9 @@ internal fun VideoThumbnail(item: VideoItem, entry: WatchEntry?, modifier: Modif
         WatchProgress(entry, Modifier.align(Alignment.BottomStart))
     }
 }
+
+/** YouTube's red, behind LIVE on a stream's thumbnail. */
+private val LiveRed = Color(0xFFCC0000)
 
 /**
  * "Members only" on a thumbnail, in the corner across from its length and in the same dark
@@ -511,9 +516,9 @@ internal fun VideoText(
     }
 }
 
-/** A tab with nothing in it yet: [title], and under it [body], in the middle of the screen. */
+/** A tab with nothing in it yet: [title], and under it [body] and [more], in the middle of the screen. */
 @Composable
-internal fun EmptyMessage(title: String, body: String, modifier: Modifier = Modifier) {
+internal fun EmptyMessage(title: String, body: String, modifier: Modifier = Modifier, more: @Composable ColumnScope.() -> Unit = {}) {
     Column(
         modifier.fillMaxSize().padding(barsPadding()).padding(32.dp),
         verticalArrangement = Arrangement.Center,
@@ -522,5 +527,6 @@ internal fun EmptyMessage(title: String, body: String, modifier: Modifier = Modi
         Text(title, style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Text(body, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+        more()
     }
 }

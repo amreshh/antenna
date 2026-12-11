@@ -424,9 +424,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         if (previous != null) show(previous, addToBackStack = false) else minimize()
     }
 
-    fun toggleFullscreen() = setFullscreen(!userFullscreen)
-
-    private fun setFullscreen(on: Boolean) {
+    /** Fullscreen chosen with the player's button, or left. */
+    fun setFullscreen(on: Boolean) {
         userFullscreen = on
         saved[STATE_FULLSCREEN] = on
     }

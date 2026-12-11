@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="art/logo.svg" width="150" alt="Antenna logo: a retro TV with two antennas">
+  <img src="art/antenna-icon.svg" width="150" alt="Antenna's icon: a frosted-glass TV with two antennas and skip chevrons on its screen">
 </p>
 
 <h1 align="center">Antenna</h1>
@@ -179,8 +179,9 @@
   backups, kept 400 days); removing a video from the history, or clearing it, removes its
   stretches too.
 - **Up next** under every video (Back returns to the previous one), and a **For you** home tab
-  built from YouTube's suggestions for what you've watched ([below](#how-for-you-works)), with
-  each video's channel picture (tap it for the channel). The logo at the top goes back to it.
+  built from YouTube's suggestions for what you've watched ([below](#how-for-you-works)), and
+  until there are any, from what's popular on YouTube, with each video's channel picture (tap
+  it for the channel). The logo at the top goes back to it.
 - **History, like YouTube:** a red progress bar under every thumbnail you've started, "WATCHED"
   near the end, and a History tab, with each video's channel picture (tap it for the channel). Watched videos can be hidden from the Subscriptions feed.
 - **Tablets and foldables:** the lists become a grid of large thumbnails, with more columns
@@ -250,8 +251,17 @@ account flagged. So Antenna builds its own version from YouTube's recommendation
    this"; opening one of those is then quick). Each page is ranked from what isn't in the list
    yet, so what's above it doesn't move.
 
-All of it stays on the phone. The only requests are the RSS feeds of the channels you watch most
-but don't subscribe to, one small request each, and the Up next lists fetched for further pages.
+Until it has anything of its own (nothing watched yet, or nothing to suggest from what was), For
+you shows what's popular on YouTube: its lists of trending gaming videos, podcast episodes and
+live streams for your country, mixed into one, a little differently each time it loads. What
+you've opened or hidden is left out, and no channel gets more than 2 spots near the top. The
+country is the mobile network's, else the SIM card's, else your language setting's region; it
+goes to YouTube only with those lists' 3 requests, which are made only while For you is empty
+(again when you pull it down, once half an hour has passed).
+
+All of it stays on the device. The only requests are the RSS feeds of the channels you watch
+most but don't subscribe to, one small request each, the Up next lists fetched for further
+pages, and the popular lists while For you is empty.
 To tune it, change the weights in `Recommender.kt`.
 
 ## Importing your YouTube subscriptions
@@ -399,6 +409,7 @@ app/src/main/java/com/antenna/
 ├── data/NewUploads.kt            which uploads you've seen: the channel list's blue dots
 ├── data/WatchHistory.kt          watch progress + saved "up next" lists (local JSON file)
 ├── data/Recommender.kt           ranks the For you tab from your history, a page at a time
+├── data/Popular.kt               what For you shows while it's empty: YouTube's popular lists, mixed
 ├── player/StreamPicker.kt        picks the best video-only + audio stream and merges them
 ├── player/YoutubeDataSource.kt   fetches stream bytes the way YouTube expects (POST, rn, range, chunks)
 ├── player/SeekBarSegments.kt     draws the SponsorBlock segments on the seek bar
@@ -422,7 +433,9 @@ app/src/main/java/com/antenna/
                                   WatchTimeChart.kt (the zoomable chart)
 app/src/main/res/layout/exo_player_control_view.xml   the video's controls (Media3's layout,
                                   changed: the time and buttons in pills), sizes in values/dimens.xml
-art/logo.svg                      the logo; the launcher icon (res/drawable) is made from it
+art/antenna-icon.svg              the icon, as at the top of this page
+art/antenna-icon-adaptive.svg     its full-bleed art, which the launcher icon and the top bar's
+                                  logo (res/drawable) are made from
 .github/                          CI, release, CodeQL, Dependabot, labeler
 ```
 
