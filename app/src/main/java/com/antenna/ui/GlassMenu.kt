@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Insets
 import android.view.Gravity
 import android.view.WindowInsetsController
+import android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -174,13 +175,22 @@ internal fun MenuWindow(
                     hide(android.view.WindowInsets.Type.systemBars())
                 }
             }
-            if (place == null) return@SideEffect
             val attrs = window.attributes
+            // There at once, like a popup, and from the first frame on: a dialog's window fades
+            // in where Android first puts it, in the middle, and stays there until the fade is
+            // over, even when it's been moved meanwhile. And with no dim, not even a clear one
+            // (scrimAlpha 0): Android takes the status bar to be dimmed then, and turns its
+            // icons white, nearly invisible on a light page.
+            if (attrs.windowAnimations != 0 || attrs.flags and FLAG_DIM_BEHIND != 0) {
+                attrs.windowAnimations = 0
+                attrs.flags = attrs.flags and FLAG_DIM_BEHIND.inv()
+                window.attributes = attrs
+            }
+            if (place == null) return@SideEffect
             if (!placed || attrs.gravity != place.gravity || attrs.x != place.x || attrs.y != place.y) {
                 attrs.gravity = place.gravity
                 attrs.x = place.x
                 attrs.y = place.y
-                attrs.windowAnimations = 0 // there at once, like a popup
                 window.attributes = attrs
             }
             placed = true

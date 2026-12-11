@@ -4,6 +4,9 @@ import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.InfoItem
@@ -14,10 +17,12 @@ import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
+import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.ContentAvailability
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.stream.StreamType
 
 data class VideoItem(
     val url: String,
@@ -42,6 +47,11 @@ data class VideoItem(
      * do. Channels' RSS feeds (the Subscriptions feed) leave such videos out.
      */
     val membersOnly: Boolean = false,
+    /**
+     * Live now, as the list it came from said when it was fetched. Not saved with it (in the
+     * history's Up next lists, say): by the time those are shown, the stream may have ended.
+     */
+    val isLive: Boolean = false,
 ) {
     /**
      * A YouTube Short. The Subscriptions feed (channels' RSS) links them as
@@ -128,6 +138,37 @@ object YouTubeRepository {
         ChannelInfo.getInfo(youtube, channel.url).avatars.pick(CHANNEL_AVATAR_HEIGHT)
     }
 
+    /**
+     * What's popular on YouTube now, for For you before it has anything of its own: the lists
+     * YouTube keeps for everyone ([POPULAR_LISTS]), each best first, for [country] (two
+     * letters; null for NewPipe's default). A list that doesn't come is left out; when none
+     * comes, what went wrong with the first is thrown.
+     */
+    suspend fun popular(country: String?): List<List<VideoItem>> = withContext(Dispatchers.IO) {
+        val got = coroutineScope {
+            POPULAR_LISTS.map { id -> async { runCatching { popularList(id, country) } } }.awaitAll()
+        }
+        val lists = got.mapNotNull { it.getOrNull() }.filter { it.isNotEmpty() }
+        if (lists.isEmpty()) got.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw it }
+        lists
+    }
+
+    private fun popularList(id: String, country: String?): List<VideoItem> {
+        val extractor = youtube.kioskList.getExtractorById(id, null)
+        country?.let { extractor.forceContentCountry(ContentCountry(it)) }
+        extractor.fetchPage()
+        return extractor.initialPage.items.filterIsInstance<StreamInfoItem>().map { it.toVideoItem() }.distinctBy { it.url }
+    }
+
+    /**
+     * NewPipe's lists of what's popular that give videos: trending gaming videos (about 50),
+     * podcast episodes (about 100) and live streams (about 15). YouTube took its Trending page
+     * down in 2025, and with NewPipeExtractor 0.27.1 its music and movie trailer charts
+     * ("trending_music", "trending_movies_and_shows") come back empty: worth adding here once
+     * a newer one fills them.
+     */
+    private val POPULAR_LISTS = listOf("trending_gaming", "trending_podcasts_episodes", "live")
+
     /** The next page of a channel's videos, and the page after it (null at the end). */
     suspend fun channelMore(channel: Channel, videosTab: ListLinkHandler, page: Page): Pair<List<VideoItem>, Page?> =
         withContext(Dispatchers.IO) {
@@ -202,6 +243,7 @@ fun StreamInfoItem.toVideoItem(fallbackUploader: String = ""): VideoItem = Video
     channelAvatarUrl = uploaderAvatars.pick(CHANNEL_AVATAR_HEIGHT),
     // YouTube's "Members only" badge (also on "Members first" videos)
     membersOnly = contentAvailability == ContentAvailability.MEMBERSHIP,
+    isLive = streamType == StreamType.LIVE_STREAM || streamType == StreamType.AUDIO_LIVE_STREAM,
 )
 
 /** The video currently being played, in the same shape as list items. */

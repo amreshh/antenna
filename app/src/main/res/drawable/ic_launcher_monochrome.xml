@@ -1,56 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The launcher icon's monochrome layer, for themed icons: the TV from
-     ic_launcher_foreground.xml as one shape, which the launcher colours. The screen, the
-     knobs and the speaker grille are holes in the TV (evenOdd), the play button sits in the
-     screen, and the antennas and signal arcs are lines. Same canvas and safe zone as the
-     foreground; keep the two in step. -->
+     ic_launcher_foreground.xml as one shape, which the launcher colours. The screen is a hole
+     in the TV (evenOdd), with the chevrons in it, and the antennas are lines with round tips.
+     Same canvas and safe zone as the foreground; keep the two in step. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="400"
     android:viewportHeight="400">
-    <group
-        android:scaleX="0.76"
-        android:scaleY="0.76"
-        android:translateX="48.0"
-        android:translateY="59.4">
-        <!-- signal -->
+    <group android:translateY="-6">
         <path
-            android:pathData="M 182 88 A 26 26 0 0 1 218 88"
+            android:pathData="M186,156 L160,114 M214,156 L240,114"
             android:strokeColor="#FFFFFFFF"
-            android:strokeWidth="8"
-            android:strokeLineCap="round" />
+            android:strokeLineCap="round"
+            android:strokeWidth="12" />
         <path
-            android:pathData="M 166 70 A 46 46 0 0 1 234 70"
-            android:strokeColor="#FFFFFFFF"
-            android:strokeWidth="8"
-            android:strokeLineCap="round" />
-        <!-- antennas, their tips, and the base they stand on -->
-        <path
-            android:pathData="M188,122 L128,62 M212,122 L272,62"
-            android:strokeColor="#FFFFFFFF"
-            android:strokeWidth="8"
-            android:strokeLineCap="round" />
-        <path
-            android:pathData="M116,62 A12,12 0 1 0 140,62 A12,12 0 1 0 116,62 Z M260,62 A12,12 0 1 0 284,62 A12,12 0 1 0 260,62 Z M 172 135 A 28 24 0 0 1 228 135 Z"
-            android:fillColor="#FFFFFFFF" />
-        <!-- legs -->
-        <path
-            android:pathData="M112,296 L100,314 M286,296 L298,314"
-            android:strokeColor="#FFFFFFFF"
-            android:strokeWidth="10"
-            android:strokeLineCap="round" />
-        <!-- the TV, with the screen, knobs and grille cut out -->
-        <path
-            android:fillType="evenOdd"
-            android:pathData="M102,135 H294 A30,30 0 0 1 324,165 V267 A30,30 0 0 1 294,297 H102 A30,30 0 0 1 72,267 V165 A30,30 0 0 1 102,135 Z M114,155 H236 A22,22 0 0 1 258,177 V255 A22,22 0 0 1 236,277 H114 A22,22 0 0 1 92,255 V177 A22,22 0 0 1 114,155 Z M276,182 A14,14 0 1 0 304,182 A14,14 0 1 0 276,182 Z M276,220 A14,14 0 1 0 304,220 A14,14 0 1 0 276,220 Z M276.5,247.5 H303.5 A2.5,2.5 0 0 1 303.5,252.5 H276.5 A2.5,2.5 0 0 1 276.5,247.5 Z M276.5,257.5 H303.5 A2.5,2.5 0 0 1 303.5,262.5 H276.5 A2.5,2.5 0 0 1 276.5,257.5 Z M276.5,267.5 H303.5 A2.5,2.5 0 0 1 303.5,272.5 H276.5 A2.5,2.5 0 0 1 276.5,267.5 Z"
-            android:fillColor="#FFFFFFFF" />
-        <!-- play button -->
-        <path
-            android:pathData="M 160 192 L 202 216 L 160 240 Z"
             android:fillColor="#FFFFFFFF"
+            android:pathData="M146,114 A14,14 0 1,0 174,114 A14,14 0 1,0 146,114 Z M226,114 A14,14 0 1,0 254,114 A14,14 0 1,0 226,114 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M146,158 H254 A44,44 0 0 1 298,202 V260 A44,44 0 0 1 254,304 H146 A44,44 0 0 1 102,260 V202 A44,44 0 0 1 146,158 Z M132,198 Q132,184 150,182 L250,182 Q268,184 268,198 L268,264 Q268,280 250,282 L150,282 Q132,280 132,264 Z" />
+        <path
+            android:pathData="M170,208 L196,232 L170,256 M204,208 L230,232 L204,256"
             android:strokeColor="#FFFFFFFF"
-            android:strokeWidth="5"
-            android:strokeLineJoin="round" />
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="15" />
     </group>
 </vector>

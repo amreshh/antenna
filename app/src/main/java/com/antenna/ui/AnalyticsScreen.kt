@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -237,6 +238,11 @@ private fun AnalyticsPage(onOpenChannel: (Channel) -> Unit, modifier: Modifier) 
     // cards scroll under them: to change them without going back up. Not where the window is
     // short (a phone on its side): there they'd leave little room for the cards.
     val pinned = !isShortWindow()
+    // At the top when they go into the list (the phone turned on its side), the list keeps the
+    // card it had first: back to its new top, above that card, where they are.
+    val atTop by remember(list) { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 } }
+    val wasAtTop = atTop
+    LaunchedEffect(pinned) { if (!pinned && wasAtTop) list.scrollToItem(0) }
     if (pinned) {
         val colors = LocalAnalytics.current
         UnderTopBar {

@@ -185,7 +185,10 @@ internal fun PlayerSheet(
     /** The uploader's avatar or name was tapped. */
     onOpenChannel: (Channel) -> Unit,
     fullscreen: Boolean,
+    /** Whether the fullscreen button can do anything: go into fullscreen, or out of it. */
     showFullscreenButton: Boolean,
+    /** The fullscreen button was tapped, or Back pressed in fullscreen: in ([Boolean] true) or out. */
+    onFullscreenChange: (Boolean) -> Unit,
 ) {
     val player = vm.player
     val state = vm.uiState
@@ -205,7 +208,7 @@ internal fun PlayerSheet(
     // Full size, Back is the player's. Android gives Back to the handler added last, so it's
     // added each time the player expands: a screen opened since (search, a channel's page)
     // would otherwise take it, out of sight under the player.
-    if (vm.expanded) BackHandler { vm.back() }
+    if (vm.expanded) BackHandler { if (fullscreen && showFullscreenButton) onFullscreenChange(false) else vm.back() }
 
     // Keep the screen on while a video plays, not while it's paused.
     val view = LocalView.current
@@ -364,11 +367,13 @@ internal fun PlayerSheet(
                             val controls = atTop && unplayable == null
                             view.useController = controls
                             if (!controls) view.hideController()
+                            // Setting the button's state tells its listener, as a tap on it does: not
+                            // with the app's listening, as only a tap is the user's choice.
+                            view.setFullscreenButtonClickListener(null)
                             view.setFullscreenButtonState(fullscreen)
-                            view.setFullscreenButtonClickListener(
-                                if (showFullscreenButton) PlayerView.FullscreenButtonClickListener { vm.toggleFullscreen() }
-                                else null,
-                            )
+                            view.setFullscreenButtonClickListener(PlayerView.FullscreenButtonClickListener(onFullscreenChange))
+                            // Media3 shows the button with or without a listener.
+                            view.fullscreenButtons().forEach { it.visibility = if (showFullscreenButton) View.VISIBLE else View.GONE }
                             // ⚙ only when there's something in its menu.
                             view.settingsButton()?.visibility = if (hasSettings) View.VISIBLE else View.GONE
                         },
@@ -585,6 +590,16 @@ internal fun PlayerSheet(
 @SuppressLint("PrivateResource") // the id is part of the controls' layout, which apps may replace
 @OptIn(UnstableApi::class)
 private fun PlayerView.settingsButton(): View? = findViewById(androidx.media3.ui.R.id.exo_settings)
+
+/**
+ * The fullscreen button in the controls, and the one in their smaller layout, for a small
+ * player (layout/exo_player_control_view.xml): Media3 shows them whether or not there's a
+ * listener for them (as of 1.11), so the app shows or hides them itself.
+ */
+@SuppressLint("PrivateResource") // the ids are part of the controls' layout, which apps may replace
+@OptIn(UnstableApi::class)
+private fun PlayerView.fullscreenButtons(): List<View> =
+    listOf(androidx.media3.ui.R.id.exo_fullscreen, androidx.media3.ui.R.id.exo_minimal_fullscreen).mapNotNull { findViewById(it) }
 
 /** Where a view is in its window, for a popup next to it. */
 private fun View.boundsInWindow(): IntRect {

@@ -657,7 +657,8 @@ fun ChannelsScreen(vm: FeedViewModel, onBack: () -> Unit) {
                         "To bring over your YouTube subscriptions: go to takeout.google.com, " +
                             "select only \"YouTube and YouTube Music\", and under " +
                             "\"All YouTube data included\" pick only subscriptions. Download it, " +
-                            "unzip it, then tap Import and choose subscriptions.csv.",
+                            "unzip it, then tap Import and choose subscriptions.csv. To move them to " +
+                            "another device, use ⋮ → Export as CSV here and Import that file there.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     if (channels.isEmpty()) {

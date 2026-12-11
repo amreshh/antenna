@@ -81,6 +81,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -219,6 +220,15 @@ private fun TopBarLayout(
             end?.placeRelative(w - endW, (h - end.height) / 2)
         }
     }
+}
+
+/**
+ * Shown only when it fits whole, on one line; otherwise left out rather than cut short or broken
+ * into a letter or two a line. For a title beside the search box: a phone has no room for one.
+ */
+internal fun Modifier.wholeOrNothing(): Modifier = layout { measurable, constraints ->
+    val whole = measurable.measure(constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity))
+    if (whole.width > constraints.maxWidth) layout(0, 0) {} else layout(whole.width, whole.height) { whole.placeRelative(0, 0) }
 }
 
 /** A round glass button on the top bar: [icon] in a faint circle with a rim, 40 dp across (48 to touch). */

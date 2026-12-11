@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon's background, from art/antenna-icon-adaptive.svg: indigo, lit with
+     blue, violet, teal and orange. ic_logo.xml has it too; keep the two in step. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="400"
+    android:viewportHeight="400">
+    <path
+        android:fillColor="#3A3FD0"
+        android:pathData="M0,0 H400 V400 H0 Z" />
+    <path android:pathData="M0,0 H400 V400 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="100"
+                android:centerY="110"
+                android:gradientRadius="230"
+                android:type="radial">
+                <item android:color="#FF2F6FE0" android:offset="0" />
+                <item android:color="#8C2F6FE0" android:offset="0.55" />
+                <item android:color="#002F6FE0" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M0,0 H400 V400 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="320"
+                android:centerY="150"
+                android:gradientRadius="200"
+                android:type="radial">
+                <item android:color="#FF7B4FE0" android:offset="0" />
+                <item android:color="#8C7B4FE0" android:offset="0.55" />
+                <item android:color="#007B4FE0" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M0,0 H400 V400 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="220"
+                android:centerY="360"
+                android:gradientRadius="200"
+                android:type="radial">
+                <item android:color="#D90F9E86" android:offset="0" />
+                <item android:color="#770F9E86" android:offset="0.55" />
+                <item android:color="#000F9E86" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M0,0 H400 V400 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="340"
+                android:centerY="330"
+                android:gradientRadius="130"
+                android:type="radial">
+                <item android:color="#8CE0703A" android:offset="0" />
+                <item android:color="#4DE0703A" android:offset="0.55" />
+                <item android:color="#00E0703A" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

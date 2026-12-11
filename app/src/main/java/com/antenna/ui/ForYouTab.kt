@@ -2,6 +2,17 @@ package com.antenna.ui
 
 import android.app.Application
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextAlign
+import com.antenna.data.Popular
+import com.antenna.data.deviceCountry
+import kotlinx.coroutines.flow.map
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -124,10 +135,55 @@ class ForYouViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Pull to refresh: the list loads afresh, and new uploads are fetched if the last fetch is a while ago. */
+    /** YouTube's popular lists as last fetched, for when the list is empty ([popular]). */
+    private val popularLists = MutableStateFlow(PopularLists())
+    private var popularJob: Job? = null
+
+    /** The country whose popular lists are fetched ([deviceCountry]). */
+    private val country by lazy { deviceCountry(app) }
+
+    /**
+     * What's popular on YouTube, for when the list is empty (nothing watched yet, or nothing to
+     * suggest from what was): mixed with the list's shuffle, without the videos you've opened,
+     * marked Not interested, or whose channel you said not to recommend. Fetched once it's
+     * wanted ([wantPopular]).
+     */
+    val popular: StateFlow<PopularList> =
+        combine(popularLists, load, feedbackStore.feedback, history.entries.map { it.keys }.distinctUntilChanged()) { fetched, l, feedback, opened ->
+            PopularList(
+                videos = Popular.mix(fetched.lists, l?.seed ?: 0L) { id, v -> id in opened || feedback.hides(id, v) },
+                loading = fetched.loading || !fetched.done,
+                error = fetched.error,
+            )
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PopularList())
+
+    /** Pull to refresh: the list loads afresh, and new uploads (or what's popular) are fetched if the last fetch is a while ago. */
     fun reshuffle() {
         if (load.value != null) reload()
         fetchChannelUploads()
+        if (list.value?.videos?.isEmpty() == true) wantPopular()
+    }
+
+    /**
+     * The list is empty, and what's popular is shown instead: YouTube's lists of it are fetched,
+     * unless they were in the last [POPULAR_MAX_AGE_MS]. One that's older stays on the screen
+     * until the new ones come, and if they don't.
+     */
+    fun wantPopular() {
+        val was = popularLists.value
+        if (popularJob?.isActive == true || (was.lists.isNotEmpty() && System.currentTimeMillis() - was.fetchedAt < POPULAR_MAX_AGE_MS)) return
+        popularLists.value = was.copy(loading = true, error = null)
+        popularJob = viewModelScope.launch {
+            popularLists.value = try {
+                PopularLists(YouTubeRepository.popular(country), fetchedAt = System.currentTimeMillis(), done = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                popularLists.value.copy(loading = false, error = e.readable(), done = true)
+            }
+        }
     }
 
     /** A new shuffle, with what you've passed over so far counting against it. */
@@ -255,6 +311,9 @@ class ForYouViewModel(app: Application) : AndroidViewModel(app) {
         const val UPLOADS_MAX_AGE_MS = 30 * 60 * 1000L
         const val RELOAD_AFTER_MS = 30 * 60 * 1000L
 
+        /** What's popular changes by the hour; the lists are fetched again after this (pulling the list down, say). */
+        const val POPULAR_MAX_AGE_MS = 30 * 60 * 1000L
+
         /** Videos whose up next lists are fetched for a page, when the suggestions left aren't enough for it. */
         const val EXPAND_PER_PAGE = 3
         const val MAX_EMPTY_PAGES = 3
@@ -264,6 +323,24 @@ class ForYouViewModel(app: Application) : AndroidViewModel(app) {
 
 /** How loading For you's next page is going: [error] says why the last didn't load; after [ended], none do. */
 data class MorePages(val loading: Boolean = false, val error: String? = null, val ended: Boolean = false)
+
+/**
+ * YouTube's popular lists ([YouTubeRepository.popular]) as last fetched, at [fetchedAt]; whether
+ * they're being fetched, why that last failed, and whether a fetch has finished yet ([done]).
+ */
+private data class PopularLists(
+    val lists: List<List<VideoItem>> = emptyList(),
+    val fetchedAt: Long = 0L,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val done: Boolean = false,
+)
+
+/**
+ * What's popular on YouTube, as For you shows it when it has nothing of its own; [loading] until
+ * it's been fetched, and [error] when that failed.
+ */
+data class PopularList(val videos: List<VideoItem> = emptyList(), val loading: Boolean = true, val error: String? = null)
 
 /**
  * One load of the For you list: its shuffle, and on how many days each video had been shown
@@ -373,11 +450,7 @@ fun ForYouTab(
     Box(modifier) {
         RefreshBox(isRefreshing = false, onRefresh = vm::reshuffle, modifier = Modifier.fillMaxSize()) {
             if (items.isEmpty()) {
-                EmptyMessage(
-                    "Nothing here yet",
-                    "Watch a few videos and YouTube's suggestions for them will show up here. " +
-                        "The more you watch, the better it gets.",
-                )
+                PopularOnYouTube(vm, onOpenVideo, onOpenChannel, moreOptions)
             } else {
                 VideoGrid(Modifier.fillMaxSize()) { wide ->
                     videoItems(
@@ -395,5 +468,50 @@ fun ForYouTab(
         }
         // In a window of its own, over the dock.
         SnackbarHost(snackbar) { data -> GlassSnackbar(data) }
+    }
+}
+
+/**
+ * For you with nothing of its own yet (nothing watched, or nothing to suggest from what was):
+ * what's popular on YouTube ([ForYouViewModel.popular]), under a line saying so, with the same
+ * ⋮ menu. A spinner while it loads; if it can't, why, with Try again.
+ */
+@Composable
+private fun PopularOnYouTube(vm: ForYouViewModel, onOpenVideo: OpenVideo, onOpenChannel: (Channel) -> Unit, moreOptions: MenuOptions) {
+    LaunchedEffect(vm) { vm.wantPopular() }
+    val popular by vm.popular.collectAsStateWithLifecycle()
+    when {
+        popular.videos.isNotEmpty() -> VideoGrid(Modifier.fillMaxSize()) { wide ->
+            fullWidthItem(key = "popular_header") {
+                Column(Modifier.padding(start = if (wide) 0.dp else 16.dp, end = 16.dp, top = 4.dp, bottom = if (wide) 0.dp else 4.dp)) {
+                    Text("Popular on YouTube", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Watch a few videos and suggestions for them will show up here instead.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            videoItems(popular.videos, wide, onClick = onOpenVideo, onChannelClick = onOpenChannel, onShown = vm::onShown, moreOptions = moreOptions)
+        }
+        popular.loading -> Box(Modifier.fillMaxSize().padding(barsPadding()), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        else -> EmptyMessage(
+            "Nothing here yet",
+            "Watch a few videos and YouTube's suggestions for them will show up here. The more you watch, the better it gets.",
+        ) {
+            // Why what's popular couldn't be shown meanwhile.
+            popular.error?.let { error ->
+                Text(
+                    error,
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 16.dp),
+                )
+                TextButton(onClick = vm::wantPopular) { Text("Try again") }
+            }
+        }
     }
 }

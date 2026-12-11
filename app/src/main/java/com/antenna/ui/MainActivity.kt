@@ -2,10 +2,11 @@ package com.antenna.ui
 
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.view.WindowInsets
-import android.view.WindowInsetsController
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.OrientationEventListener
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -39,10 +40,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -115,15 +118,31 @@ class MainActivity : ComponentActivity() {
                 val config = LocalConfiguration.current
                 // A phone on its side has no room for anything but the video. A tablet held
                 // sideways does, so only go fullscreen there when asked to.
-                val autoFullscreen = config.orientation == Configuration.ORIENTATION_LANDSCAPE && isShortWindow()
+                val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+                val autoFullscreen = landscape && isShortWindow()
                 val open = player.currentUrl != null
                 val fullscreen = open && player.expanded && (player.userFullscreen || autoFullscreen)
                 LaunchedEffect(fullscreen) { applyImmersive(fullscreen) }
                 // Phones turn sideways for fullscreen video; tablets already have the room, so leave them be.
                 val phone = config.smallestScreenWidthDp < 600
-                LaunchedEffect(player.userFullscreen, phone) {
-                    requestedOrientation = if (player.userFullscreen && phone) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                // Out of fullscreen, a phone held sideways turns upright, as YouTube's does, and
+                // stays so until it's held upright: sideways, it would be fullscreen again at once.
+                var holdUpright by rememberSaveable { mutableStateOf(false) }
+                LaunchedEffect(player.userFullscreen, phone, holdUpright) {
+                    requestedOrientation = when {
+                        phone && player.userFullscreen -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        phone && holdUpright -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                }
+                if (holdUpright) WhenUpright { holdUpright = false }
+                // There's room for the normal layout out of fullscreen: on a phone held
+                // sideways too, which then turns upright; not in a window too short for it
+                // (beside another app, where it can't turn).
+                val canLeaveFullscreen = player.userFullscreen || (phone && !isInMultiWindowMode)
+                val onFullscreenChange = { on: Boolean ->
+                    if (!on && phone && landscape) holdUpright = true
+                    player.setFullscreen(on)
                 }
 
                 CompositionLocalProvider(LocalMiniPlayerDock provides dock) {
@@ -156,8 +175,8 @@ class MainActivity : ComponentActivity() {
                                     channel = it
                                 },
                                 fullscreen = fullscreen,
-                                // can't leave fullscreen while the window is too short for the normal layout
-                                showFullscreenButton = player.userFullscreen || !autoFullscreen,
+                                showFullscreenButton = !fullscreen || canLeaveFullscreen,
+                                onFullscreenChange = onFullscreenChange,
                             )
                         }
                         // Over everything: the app's look stops at Android's navigation bar.
@@ -367,8 +386,9 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, channel: Channel?, 
                     } else {
                         AntennaLogo(onClick = { tab = Tab.ForYou })
                         // The other tabs say what they are with their lists; Analytics is a page of its own.
+                        // Not on a phone: beside the search box, there's no room for it.
                         if (tab == Tab.Analytics) {
-                            Text("Analytics", style = AnalyticsText.pageTitle, modifier = Modifier.padding(start = 12.dp))
+                            Text("Analytics", style = AnalyticsText.pageTitle, maxLines = 1, softWrap = false, modifier = Modifier.wholeOrNothing().padding(start = 12.dp))
                         }
                     }
                 },
@@ -441,7 +461,7 @@ private fun Tab.fields(prefs: Prefs): List<ColourField> = when (this) {
 /** The logo, in the top bar like YouTube's. Tapping it goes home: the For you tab. */
 @Composable
 private fun AntennaLogo(onClick: () -> Unit) {
-    // No background behind the TV; its cream lines turn near-black on the white bar.
+    // No background behind the TV; its white lines turn navy on the white bar.
     val logo = if (isSystemInDarkTheme()) R.drawable.ic_logo_dark else R.drawable.ic_logo_light
     // A button's 48 dp to tap, with the logo where it was: the box starts 8 dp further left.
     Box(
@@ -516,5 +536,25 @@ internal fun VideoRow(
         VideoThumbnail(item, entry, Modifier.width(160.dp))
         VideoText(item, entry, Modifier.weight(1f), onChannelClick = onChannelClick)
         trailing?.invoke()
+    }
+}
+
+/**
+ * Calls [onUpright] once the device is held upright, as its sensors tell, or at once if they
+ * can't tell. It may be held any way while the screen is turned some other way.
+ */
+@Composable
+private fun WhenUpright(onUpright: () -> Unit) {
+    val context = LocalContext.current
+    val upright by rememberUpdatedState(onUpright)
+    DisposableEffect(context) {
+        val sensors = object : OrientationEventListener(context) {
+            // 0° is upright; ORIENTATION_UNKNOWN (-1) is lying flat
+            override fun onOrientationChanged(degrees: Int) {
+                if (degrees in 0..30 || degrees >= 330) upright()
+            }
+        }
+        if (sensors.canDetectOrientation()) sensors.enable() else upright()
+        onDispose { sensors.disable() }
     }
 }
