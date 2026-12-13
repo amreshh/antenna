@@ -91,6 +91,16 @@
   menu of frosted glass over the video, with **Quality**, where Auto plays the best quality up to the max set in Settings and shows which
   one is playing, or pick any of the video's qualities the device can play, for that video (it
   carries on from the same spot); and **Playback speed**, from 0.25× to 2×, which stays for the next videos.
+  ⟲ and ⟳ go back and forward 10 seconds.
+- **Chapters:** when a video's creator split it into chapters, the seek bar has a small gap
+  where each one starts, and the time pill names the one playing (`4:36 / 18:40 · Introducing
+  layers ›`), following the handle while you drag it. Tap the pill for the list of chapters, on
+  the same glass as ⚙'s menu, each with its picture and start time, the one playing
+  highlighted; tap one to jump there. They come with the video's details, so they cost no extra
+  request.
+- **Double-tap to skip, like YouTube:** double-tap the right half of the video to go forward 10
+  seconds, the left half to go back; each tap more, while it's still showing, goes 10 seconds
+  further ("30 seconds"). A single tap still shows or hides the controls.
 - **Resume where you left off.**
 - **Keeps playing through YouTube's hiccups:** a video server that's briefly busy (HTTP 503) or
   a dropped connection is retried for about 20 seconds; a refused or expired link (YouTube's
@@ -110,8 +120,8 @@
   no video lengths, so they're fetched from each channel's Videos tab (about 45 KB) only for
   videos on screen, once per channel, and kept with the feed.
 - **Watch later:** save any video from its ⋮ menu, or with the bookmark next to Subscribe on the one you're
-  watching. The Watch later tab lists them, newest first; Remove watched clears the ones
-  you've finished.
+  watching. The Watch later tab lists them, newest first; the 🗑 button at the top clears the
+  ones you've finished, once you've confirmed it.
 - Share a YouTube link to Antenna, or open youtube.com / youtu.be video links with it, to play it
   (from the time in the link, if it has one: `t=754`, `t=1h2m3s`).
 - **Nothing leaves the phone:** history and subscriptions aren't included in Google Drive
@@ -129,8 +139,8 @@
   feed as it last loaded, while the fresh one loads. Videos show their length, like everywhere
   else. Shorts are kept apart: the feed shows the
   other videos, and the Shorts chip above them shows the Shorts, in a grid of tall
-  thumbnails. On tablets your channels are
-  listed beside them, by new activity, A–Z or category; tap one to see only its videos, as far
+  thumbnails. Your channels are listed beside them on tablets, and in a row above them on
+  phones, by new activity, A–Z or category; tap one to see only its videos, as far
   back as you scroll: the feed has each channel's last 15 uploads, Shorts among them, so the
   rest come from the channel's Videos tab, 30 at a time. A blue
   dot, like YouTube's, marks a channel with an upload from the last week that wasn't there yet
@@ -413,18 +423,23 @@ app/src/main/java/com/antenna/
 ├── player/StreamPicker.kt        picks the best video-only + audio stream and merges them
 ├── player/YoutubeDataSource.kt   fetches stream bytes the way YouTube expects (POST, rn, range, chunks)
 ├── player/SeekBarSegments.kt     draws the SponsorBlock segments on the seek bar
+├── player/Chapters.kt            a video's chapters, and which one a moment is in
+├── player/ChapterTimeBar.kt      the seek bar, with gaps between the chapters
+├── player/ControlsChapters.kt    the chapter playing, in the time pill (ControlsBottomBar.kt fits it in)
+├── player/DoubleTapSeek.kt       double-tap the video to skip 10 seconds
 ├── data/WatchStats.kt            the Analytics numbers, and narrowing them to what's picked
 ├── data/WatchLog.kt              each stretch of watching (the watch log), and sittings from it
 ├── sponsorblock/SponsorBlockClient.kt   segment lookup + skip reporting
 └── ui/                           Compose screens: the tabs (ForYouTab.kt,
                                   SubscriptionsScreens.kt with the feed and channel list,
                                   WatchLaterTab.kt, HistoryTab.kt; Analytics below), search,
-                                  channel pages, settings, VideoLayouts.kt (phone rows / tablet grid),
+                                  channel pages, settings, VideoLayouts.kt (the grid of video cards),
                                   AppBars.kt (the top bar, its search box and the tabs'
                                   dock), Glass.kt (the frosted glass, and the colours behind
                                   it), and the player: PlayerViewModel.kt (playback, skip loop,
                                   Subscribe), PlayerScreen.kt (the screen, drawn over the tabs,
-                                  and its ⚙ menu), MiniPlayer.kt (swiping it down into the mini
+                                  and its ⚙ menu), PlayerChapters.kt (the list of chapters),
+                                  PlayerSeekFeedback.kt (a double tap's "10 seconds"), MiniPlayer.kt (swiping it down into the mini
                                   player), FrostedDialog.kt (the app's dialogs), and the
                                   Analytics tab: AnalyticsScreen.kt (its parts, range and
                                   picks), AnalyticsHabits/Content/Discovery.kt (their cards),
@@ -432,7 +447,8 @@ app/src/main/java/com/antenna/
                                   AnalyticsStyle.kt (its colours, type and cards) and
                                   WatchTimeChart.kt (the zoomable chart)
 app/src/main/res/layout/exo_player_control_view.xml   the video's controls (Media3's layout,
-                                  changed: the time and buttons in pills), sizes in values/dimens.xml
+                                  changed: the time and buttons in pills, the chapter seek bar),
+                                  sizes in values/dimens.xml
 art/antenna-icon.svg              the icon, as at the top of this page
 art/antenna-icon-adaptive.svg     its full-bleed art, which the launcher icon and the top bar's
                                   logo (res/drawable) are made from

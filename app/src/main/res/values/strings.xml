@@ -3,4 +3,10 @@
     <string name="app_name">Antenna</string>
     <!-- Between the time into the video and its length, like YouTube's "0:18 / 8:10". -->
     <string name="player_time_separator" translatable="false" tools:ignore="UnusedResources">/</string>
+    <!-- After it, the chapter playing, as YouTube has it: "0:18 / 8:10 · Intro ›". -->
+    <string name="player_chapter">· %1$s</string>
+    <!-- The chapter's name before the first chapter starts, or for one without a name. -->
+    <string name="player_chapters">Chapters</string>
+    <!-- What TalkBack says for it: it lists the chapters. -->
+    <string name="player_chapter_description">Chapters. Now: %1$s</string>
 </resources>

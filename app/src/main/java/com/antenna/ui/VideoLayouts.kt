@@ -17,7 +17,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.SolidColor
@@ -104,24 +103,23 @@ internal fun ScrollsToTop(state: LazyGridState) {
 }
 
 /**
- * The video list used by every tab: one column of rows on phones, a grid of
- * thumbnail cards on wider screens.
+ * The video list used by every tab: thumbnail cards, as many across as fit, so one on a phone
+ * held upright; the same on a phone as on a tablet, held either way.
  */
 @Composable
-internal fun VideoGrid(modifier: Modifier = Modifier, content: LazyGridScope.(wide: Boolean) -> Unit) {
-    val wide = isWideWindow()
+internal fun VideoGrid(modifier: Modifier = Modifier, content: LazyGridScope.() -> Unit) {
     val state = rememberLazyGridState()
     ScrollsToTop(state)
     CoversTopBar(state)
     LazyVerticalGrid(
-        columns = if (wide) GridCells.Adaptive(minSize = 300.dp) else GridCells.Fixed(1),
+        columns = GridCells.Adaptive(minSize = 300.dp),
         modifier = modifier,
         state = state,
         // Under the glass bars at first, its first and last rows clear of them.
-        contentPadding = if (wide) barsPadding(horizontal = 16.dp, top = 16.dp, bottom = 16.dp) else barsPadding(),
-        horizontalArrangement = Arrangement.spacedBy(if (wide) 16.dp else 0.dp),
-        verticalArrangement = Arrangement.spacedBy(if (wide) 20.dp else 0.dp),
-    ) { content(wide) }
+        contentPadding = barsPadding(horizontal = 16.dp, top = 16.dp, bottom = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) { content() }
 }
 
 /** Headers, errors and spinners take up the whole width of the grid. */
@@ -133,10 +131,10 @@ internal fun LazyGridScope.fullWidthItem(key: Any? = null, content: @Composable 
  * ([onLoadMore]) when it comes on screen, or why the last ones didn't come ([error]), to try
  * again. [loaded], how many the list has, asks again when it changes with this on screen.
  */
-internal fun LazyGridScope.loadMoreItem(loading: Boolean, error: String?, loaded: Int, onLoadMore: () -> Unit, inset: Dp) =
+internal fun LazyGridScope.loadMoreItem(loading: Boolean, error: String?, loaded: Int, onLoadMore: () -> Unit) =
     fullWidthItem(key = "load_more") {
         if (error != null && !loading) {
-            Row(Modifier.padding(horizontal = inset, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "Couldn't load more: $error",
                     style = MaterialTheme.typography.bodySmall,
@@ -162,7 +160,6 @@ internal fun LazyGridScope.loadMoreItem(loading: Boolean, error: String?, loaded
  */
 internal fun LazyGridScope.videoItems(
     items: List<VideoItem>,
-    wide: Boolean,
     onClick: (VideoItem) -> Unit,
     trailing: (@Composable (VideoItem) -> Unit)? = null,
     onChannelClick: ((Channel) -> Unit)? = null,
@@ -173,8 +170,7 @@ internal fun LazyGridScope.videoItems(
     val tail: @Composable () -> Unit = trailing?.let { t -> { t(item) } } ?: { VideoMenu(item, moreOptions) }
     val channel = item.channelUrl?.let { url -> Channel(url, item.uploader, item.channelAvatarUrl) }
     val openChannel: (() -> Unit)? = onChannelClick?.let { open -> channel?.let { c -> { open(c) } } }
-    if (wide) VideoCard(item, onClick = { onClick(item) }, trailing = tail, onChannelClick = openChannel)
-    else VideoRow(item, onClick = { onClick(item) }, trailing = tail, onChannelClick = openChannel)
+    VideoCard(item, onClick = { onClick(item) }, trailing = tail, onChannelClick = openChannel)
 }
 
 /**

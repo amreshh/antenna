@@ -452,17 +452,16 @@ fun ForYouTab(
             if (items.isEmpty()) {
                 PopularOnYouTube(vm, onOpenVideo, onOpenChannel, moreOptions)
             } else {
-                VideoGrid(Modifier.fillMaxSize()) { wide ->
+                VideoGrid(Modifier.fillMaxSize()) {
                     videoItems(
                         items,
-                        wide,
                         onClick = onOpenVideo,
                         onChannelClick = onOpenChannel,
                         onShown = vm::onShown,
                         moreOptions = moreOptions,
                     )
                     // Like YouTube's home page: the next ones load as you reach the end.
-                    if (!more.ended) loadMoreItem(more.loading, more.error, loaded = items.size, vm::loadMore, inset = if (wide) 0.dp else 16.dp)
+                    if (!more.ended) loadMoreItem(more.loading, more.error, loaded = items.size, vm::loadMore)
                 }
             }
         }
@@ -481,9 +480,9 @@ private fun PopularOnYouTube(vm: ForYouViewModel, onOpenVideo: OpenVideo, onOpen
     LaunchedEffect(vm) { vm.wantPopular() }
     val popular by vm.popular.collectAsStateWithLifecycle()
     when {
-        popular.videos.isNotEmpty() -> VideoGrid(Modifier.fillMaxSize()) { wide ->
+        popular.videos.isNotEmpty() -> VideoGrid(Modifier.fillMaxSize()) {
             fullWidthItem(key = "popular_header") {
-                Column(Modifier.padding(start = if (wide) 0.dp else 16.dp, end = 16.dp, top = 4.dp, bottom = if (wide) 0.dp else 4.dp)) {
+                Column(Modifier.padding(end = 16.dp, top = 4.dp)) {
                     Text("Popular on YouTube", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "Watch a few videos and suggestions for them will show up here instead.",
@@ -492,7 +491,7 @@ private fun PopularOnYouTube(vm: ForYouViewModel, onOpenVideo: OpenVideo, onOpen
                     )
                 }
             }
-            videoItems(popular.videos, wide, onClick = onOpenVideo, onChannelClick = onOpenChannel, onShown = vm::onShown, moreOptions = moreOptions)
+            videoItems(popular.videos, onClick = onOpenVideo, onChannelClick = onOpenChannel, onShown = vm::onShown, moreOptions = moreOptions)
         }
         popular.loading -> Box(Modifier.fillMaxSize().padding(barsPadding()), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()

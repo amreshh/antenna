@@ -28,10 +28,9 @@ fun WatchLaterTab(onOpenVideo: OpenVideo, modifier: Modifier = Modifier) {
         )
         return
     }
-    VideoGrid(modifier) { wide ->
+    VideoGrid(modifier) {
         videoItems(
             videos,
-            wide,
             onClick = onOpenVideo,
             trailing = { video ->
                 IconButton(onClick = { store.remove(video.url) }) {

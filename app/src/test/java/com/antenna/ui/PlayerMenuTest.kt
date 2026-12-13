@@ -6,7 +6,7 @@ import androidx.compose.ui.unit.IntSize
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Where the player's ⚙ menu goes: above its button when it fits, else on the side with more room. */
+/** Where the player's menus go (⚙, the chapters): above their button when they fit, else on the side with more room. */
 class PlayerMenuTest {
 
     private val tablet = IntSize(2560, 1600)
@@ -40,6 +40,33 @@ class PlayerMenuTest {
         val place = menuPlace(gear, phone, height = 2000, width = width, gap = gap)
         assertEquals(Gravity.BOTTOM or Gravity.LEFT, place.gravity) // 1268 above beats 968 below
         assertEquals(gear.top - gap * 2, place.room)
+    }
+
+    @Test
+    fun `the chapters open from the time pill, their left edges lined up`() {
+        val pill = IntRect(left = 40, top = 960, right = 420, bottom = 1060)
+        val place = menuPlace(pill, tablet, height = 300, width = width, gap = gap, alignLeft = true)
+        assertEquals(Gravity.BOTTOM or Gravity.LEFT, place.gravity)
+        assertEquals(40, place.x)
+        // Not past the window's right edge, with a pill near it.
+        val far = IntRect(left = 2300, top = 960, right = 2500, bottom = 1060)
+        assertEquals(tablet.width - width - gap, menuPlace(far, tablet, height = 300, width = width, gap = gap, alignLeft = true).x)
+    }
+
+    @Test
+    fun `it stays inside Android's bars`() {
+        // A phone's player at the top: Android's status bar above it, its navigation bar at the bottom.
+        val bars = IntRect(left = 0, top = 63, right = phone.width, bottom = phone.height - 63)
+        val pill = IntRect(left = 21, top = 560, right = 600, bottom = 660)
+        val place = menuPlace(pill, phone, height = 2000, width = width, gap = gap, alignLeft = true, area = bars)
+        assertEquals(Gravity.TOP or Gravity.LEFT, place.gravity)
+        assertEquals(bars.bottom - pill.bottom - gap * 2, place.room) // not under the navigation bar
+        // Above, not under the status bar; and with a bar on the left (a phone on its side), right of it.
+        val side = IntRect(left = 130, top = 0, right = tablet.width, bottom = tablet.height)
+        val gear = IntRect(left = 100, top = 960, right = 200, bottom = 1060)
+        val above = menuPlace(gear, tablet, height = 300, width = width, gap = gap, area = side)
+        assertEquals(side.left + gap, above.x)
+        assertEquals(gear.top - gap * 2, above.room)
     }
 
     @Test

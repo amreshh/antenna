@@ -283,7 +283,7 @@ private fun AnalyticsPage(onOpenChannel: (Channel) -> Unit, modifier: Modifier) 
                 when (section) {
                     AnalyticsSection.Habits -> habits(n, window, today, wide, none, pick, pickTime)
                     AnalyticsSection.Content -> content(
-                        n, wide, none, avatars, pick, onOpenChannel,
+                        n, none, avatars, pick, onOpenChannel,
                         onSubscribe = { c -> c.url?.let { subscriptions.subscribe(Channel(it, c.name, avatars[c.key])) } },
                         onUnsubscribe = { c -> unsubscribing = c },
                         hidden = HiddenFromForYou(

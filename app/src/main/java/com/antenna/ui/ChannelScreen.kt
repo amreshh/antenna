@@ -77,14 +77,14 @@ internal fun ChannelScreen(
         bottomBar = bottomBar,
         overlay = suggestions,
     ) {
-        VideoGrid(Modifier.fillMaxSize()) { wide ->
+        VideoGrid(Modifier.fillMaxSize()) {
             fullWidthItem(key = "header") {
                 ChannelHeader(
                     shown,
                     subscribers = if (current) state.subscribers else "",
                     subscribed = subscribed,
                     onToggleSubscribe = vm::toggleSubscribe,
-                    modifier = Modifier.padding(horizontal = if (wide) 0.dp else 16.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(vertical = 8.dp),
                 )
             }
             if (!current) return@VideoGrid
@@ -103,7 +103,7 @@ internal fun ChannelScreen(
                 }
             }
 
-            videoItems(state.items, wide, onClick = onOpenVideo)
+            videoItems(state.items, onClick = onOpenVideo)
 
             if (state.items.isEmpty()) {
                 if (state.loading) {
@@ -115,7 +115,7 @@ internal fun ChannelScreen(
                 }
             } else if (state.loading || state.canLoadMore) {
                 // At the bottom: the next page, or why it didn't load, with Try again.
-                loadMoreItem(state.loading, state.moreError, loaded = state.items.size, onLoadMore = vm::loadMore, inset = if (wide) 0.dp else 16.dp)
+                loadMoreItem(state.loading, state.moreError, loaded = state.items.size, onLoadMore = vm::loadMore)
             }
         }
     }

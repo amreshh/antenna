@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -35,6 +36,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
@@ -49,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -96,20 +99,19 @@ internal fun LazyListScope.habits(
         item(key = "sittings") { SittingsCard(n.sittings, narrowed = n.filters.isNotEmpty(), Modifier.fillMaxWidth()) }
         return
     }
-    item(key = "tiles") { StatTiles(n, today, wide) }
+    item(key = "tiles") { StatTiles(n, today) }
     item(key = "finish") {
         CardPair(
-            wide,
             { m -> FinishCard(n.forCard(Kind.Completion), n.picked(Kind.Completion), pick, m) },
             { m -> LengthCard(n.forCard(Kind.Length), n.picked(Kind.Length), pick, m) },
         )
     }
     item(key = "age") {
         CardPair(
-            wide,
             { m -> AgeCard(n.forCard(Kind.Age), n.picked(Kind.Age), wide, pick, m) },
             { m -> SittingsCard(n.sittings, narrowed = n.filters.isNotEmpty(), m) },
             weights = 1.6f to 1f,
+            minWidth = 300.dp,
         )
     }
     item(key = "heatmap") { HeatmapCard(n.forCard(Kind.Day), n.hours, n.picked(Kind.Hour), pickTime) }
@@ -270,9 +272,9 @@ private fun String.lowercaseStart(): String = if (startsWith("Last ") || this ==
 
 // --- The headline numbers -----------------------------------------------------------------------
 
-/** Videos (with how many you finished), channels, the day streak and sittings: four across, or two by two on a phone. */
+/** Videos (with how many you finished), channels, the day streak and sittings: four across where they fit, else two by two. */
 @Composable
-private fun StatTiles(n: Analytics, today: Long, wide: Boolean) {
+private fun StatTiles(n: Analytics, today: Long) {
     val s = n.shown
     val sittings = n.sittings
     val tiles = listOf<@Composable (Modifier) -> Unit>(
@@ -287,13 +289,9 @@ private fun StatTiles(n: Analytics, today: Long, wide: Boolean) {
             NumberTile("Sittings", sittings?.sittings?.toString() ?: "–", each ?: if (sittings == null) "recorded as you watch" else "none in this time", m)
         },
     )
-    Column(verticalArrangement = Arrangement.spacedBy(CardGap)) {
-        tiles.chunked(if (wide) 4 else 2).forEach { row ->
-            // As tall as the tallest, so the row's edges line up.
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(CardGap)) {
-                row.forEach { it(Modifier.weight(1f).fillMaxHeight()) }
-            }
-        }
+    // Each as tall as the tallest in its row, so the row's edges line up.
+    AdaptiveGrid(columns = listOf(4, 2), minItemWidth = 150.dp) {
+        tiles.forEach { it(Modifier) }
     }
 }
 
@@ -305,8 +303,10 @@ private fun VideosTile(s: WatchStats, modifier: Modifier) {
     val c = LocalAnalytics.current
     val finished = s.completion[0]
     AnalyticsCard(modifier, padding = TilePadding) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        // The ring as big as fits beside the words, or over them in a narrow tile.
+        ChartBeside(minChart = 32.dp, maxChart = 56.dp, gap = 14.dp, gapUnder = 10.dp, alignment = Alignment.Start, chart = {
             Ring(if (s.videos > 0) finished.toFloat() / s.videos else 0f, c.accent, 56.dp, 7.dp)
+        }) {
             Column {
                 Text("Videos", style = AnalyticsText.caption, color = c.textFaint)
                 Text(s.videos.toString(), style = numberStyle(28.sp), color = c.text)
@@ -420,34 +420,30 @@ private fun FinishCard(stats: WatchStats, picked: StatsFilter?, onPick: (StatsFi
             description = counts.indices.joinToString(", ") { "${counts[it]} ${labels[it].lowercase()}" },
             modifier = Modifier.padding(top = 18.dp).onSizeChanged { width = it.width },
         )
-        Column(Modifier.padding(top = 12.dp)) {
-            counts.indices.chunked(2).forEach { pair ->
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    pair.forEach { i ->
-                        val dim = selected != null && selected != i
-                        Row(
-                            Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClickLabel = "Show the numbers of these videos") {
-                                    onPick(StatsFilter(Kind.Completion, i.toString(), labels[i]))
-                                }
-                                .heightIn(min = 44.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            val alpha = if (dim) 0.4f else 1f
-                            Swatch(colors[i].copy(alpha = alpha), size = 12.dp)
-                            Text(labels[i], style = AnalyticsText.small, color = c.textSecondary.copy(alpha = alpha), maxLines = 1, modifier = Modifier.weight(1f))
-                            Text(counts[i].toString(), style = numberStyle(13.sp, FontWeight.Medium), color = c.text.copy(alpha = alpha))
-                            Text(
-                                percent(counts[i].toLong(), total.toLong()),
-                                style = numberStyle(12.sp, FontWeight.Medium),
-                                color = c.textFaint.copy(alpha = alpha),
-                                modifier = Modifier.widthIn(min = 34.dp),
-                            )
+        // Two across when the longest name fits whole, else one under the other.
+        AdaptiveGrid(columns = listOf(2, 1), Modifier.padding(top = 12.dp), gap = 16.dp, rowGap = 0.dp, byContent = true) {
+            counts.indices.forEach { i ->
+                val dim = selected != null && selected != i
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClickLabel = "Show the numbers of these videos") {
+                            onPick(StatsFilter(Kind.Completion, i.toString(), labels[i]))
                         }
-                    }
+                        .heightIn(min = 44.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val alpha = if (dim) 0.4f else 1f
+                    Swatch(colors[i].copy(alpha = alpha), size = 12.dp)
+                    Text(labels[i], style = AnalyticsText.small, color = c.textSecondary.copy(alpha = alpha), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(counts[i].toString(), style = numberStyle(13.sp, FontWeight.Medium), color = c.text.copy(alpha = alpha))
+                    Text(
+                        percent(counts[i].toLong(), total.toLong()),
+                        style = numberStyle(12.sp, FontWeight.Medium),
+                        color = c.textFaint.copy(alpha = alpha),
+                        modifier = Modifier.widthIn(min = 34.dp),
+                    )
                 }
             }
         }
@@ -512,7 +508,15 @@ private fun LengthCard(stats: WatchStats, picked: StatsFilter?, onPick: (StatsFi
                             )
                         }
                     }
-                    Text(LengthColumns[i], style = AnalyticsText.caption, color = c.textSecondary.copy(alpha = alpha), maxLines = 1, modifier = Modifier.padding(top = 12.dp))
+                    // Smaller where a column is narrow (a small phone), rather than cut short.
+                    Text(
+                        LengthColumns[i],
+                        style = AnalyticsText.caption,
+                        color = c.textSecondary.copy(alpha = alpha),
+                        maxLines = 1,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = AnalyticsText.caption.fontSize, stepSize = 0.5.sp),
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
                     Ring(
                         if (l.videos > 0) l.finished.toFloat() / l.videos else 0f,
                         c.warn.copy(alpha = alpha),
@@ -641,10 +645,28 @@ private fun SittingsCard(s: SittingStats?, narrowed: Boolean, modifier: Modifier
 // --- When you watch ------------------------------------------------------------------------------
 
 /** The heatmap's rows and the gaps between them, and its hour labels under them. */
-private val HeatCell = 18.dp
-private val HeatGap = 3.dp
 private val HeatLabels = 40.dp
-private val HeatHeight = HeatCell * 7 + HeatGap * 6 + 22.dp
+
+/** Under the cells, for the hours. */
+private val HeatHourBand = 22.dp
+
+/**
+ * A heatmap's cells, in px: as wide as a 24th of the room beside the day names allows, and as
+ * tall as wide, between 14 dp (the day names' room) and 18 dp; so close to square on a phone
+ * held upright, and wide on a tablet. Closer together on a phone.
+ */
+internal data class HeatCells(val width: Float, val height: Float, val gap: Float) {
+    /** How tall the 7 days' rows are, with their gaps. */
+    val rows: Float get() = 7 * height + 6 * gap
+}
+
+/** [HeatCells] for a heatmap [width] px wide, day names [labels] px of it, at [dp] px a dp. */
+internal fun heatCells(width: Float, labels: Float, dp: Float): HeatCells {
+    val room = (width - labels).coerceAtLeast(0f)
+    val gap = (if (room < 24 * 14 * dp) 2f else 3f) * dp
+    val cell = ((room - 23 * gap) / 24).coerceAtLeast(1f)
+    return HeatCells(cell, cell.coerceIn(14 * dp, 18 * dp), gap)
+}
 
 private val HourMarks = listOf("12a", "3a", "6a", "9a", "12p", "3p", "6p", "9p")
 
@@ -676,7 +698,14 @@ private fun HeatmapCard(stats: WatchStats, hours: LongRange?, picked: StatsFilte
             Modifier
                 .fillMaxWidth()
                 .padding(top = 18.dp)
-                .height(HeatHeight)
+                // As tall as its cells make it, and they go by its width.
+                .layout { measurable, constraints ->
+                    val width = if (constraints.hasBoundedWidth) constraints.maxWidth else (HeatLabels + 18.dp * 24).roundToPx()
+                    val cells = heatCells(width.toFloat(), HeatLabels.toPx(), density)
+                    val height = (cells.rows + HeatHourBand.toPx()).roundToInt()
+                    val canvas = measurable.measure(Constraints.fixed(width, height))
+                    layout(width, height) { canvas.place(0, 0) }
+                }
                 .semantics {
                     contentDescription = "When you watch, by day of the week and hour of the day: most on ${busiestDay}s around ${hourOfDayLabel(most % 24)}."
                 }
@@ -690,9 +719,10 @@ private fun HeatmapCard(stats: WatchStats, hours: LongRange?, picked: StatsFilte
                 },
         ) {
             val left = HeatLabels.toPx()
-            val gap = HeatGap.toPx()
-            val cellHeight = HeatCell.toPx()
-            val cellWidth = (size.width - left - 23 * gap) / 24
+            val cells = heatCells(size.width, left, density)
+            val gap = cells.gap
+            val cellHeight = cells.height
+            val cellWidth = cells.width
             val radius = CornerRadius(4.dp.toPx())
             for (d in 0..6) {
                 val y = d * (cellHeight + gap)

@@ -8,10 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +35,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -49,14 +56,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.antenna.R
 import coil3.compose.AsyncImage
 import com.antenna.data.formatWatchTime
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 // The Analytics tab's look, from the design handoff of December 2026: cards with a hairline
 // edge on the page, a chart type for each kind of number, one blue for the data, and Space
@@ -515,28 +529,220 @@ internal fun dayCount(n: Int) = "$n day${if (n == 1) "" else "s"}"
 internal fun percent(part: Long, whole: Long): String = if (whole <= 0) "0%" else "${(part * 100 + whole / 2) / whole}%"
 
 /**
- * Two cards side by side on a wide screen, as tall as the taller, [weights] of the width each;
- * one over the other on a phone. Each gets the modifier to size it with.
+ * Two cards side by side, as tall as the taller, [weights] of the width each, when each of them
+ * gets at least [minWidth]; otherwise one over the other, each the whole width. It goes by the
+ * room the tab has, not by the kind of device: a tablet held upright stacks them, as a phone
+ * does, and a phone held sideways puts them side by side. Each gets the modifier to size it
+ * with. What's in the cards must be able to say how tall it is at a width (no lazy lists or
+ * BoxWithConstraints in them), for the two to be as tall as each other.
  */
 @Composable
 internal fun CardPair(
-    wide: Boolean,
     first: @Composable (Modifier) -> Unit,
     second: @Composable (Modifier) -> Unit,
     weights: Pair<Float, Float> = 1f to 1f,
+    minWidth: Dp = PairMinWidth,
 ) {
-    if (wide) {
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(CardGap)) {
-            first(Modifier.weight(weights.first).fillMaxHeight())
-            second(Modifier.weight(weights.second).fillMaxHeight())
-        }
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(CardGap)) {
-            first(Modifier.fillMaxWidth())
-            second(Modifier.fillMaxWidth())
+    Layout(
+        content = {
+            Box(propagateMinConstraints = true) { first(Modifier) }
+            Box(propagateMinConstraints = true) { second(Modifier) }
+        },
+    ) { measurables, constraints ->
+        val (a, b) = measurables
+        val width = constraints.maxWidth
+        val gap = CardGap.roundToPx()
+        val firstWidth = pairSplit(width, gap, weights, minWidth.roundToPx())
+        if (firstWidth != null) {
+            val secondWidth = width - gap - firstWidth
+            // As tall as the taller: what each needs at its width, asked before measuring them.
+            val height = max(a.minIntrinsicHeight(firstWidth), b.minIntrinsicHeight(secondWidth))
+            val left = a.measure(Constraints(firstWidth, firstWidth, height, Constraints.Infinity))
+            val right = b.measure(Constraints(secondWidth, secondWidth, height, Constraints.Infinity))
+            layout(width, max(left.height, right.height)) {
+                left.placeRelative(0, 0)
+                right.placeRelative(firstWidth + gap, 0)
+            }
+        } else {
+            val top = a.measure(Constraints.fixedWidth(width))
+            val bottom = b.measure(Constraints.fixedWidth(width))
+            layout(width, top.height + gap + bottom.height) {
+                top.placeRelative(0, 0)
+                bottom.placeRelative(0, top.height + gap)
+            }
         }
     }
 }
+
+/** The narrowest a card of a [CardPair] gets beside the other: narrower, they go one over the other. */
+private val PairMinWidth = 400.dp
+
+/**
+ * Where a pair of cards [gap] apart splits [width] at [weights]: the first one's width, when
+ * both get at least [minWidth]; null when they'd better go one over the other.
+ */
+internal fun pairSplit(width: Int, gap: Int, weights: Pair<Float, Float>, minWidth: Int): Int? {
+    val room = width - gap
+    if (room <= 0) return null
+    val first = (room * weights.first / (weights.first + weights.second)).roundToInt()
+    return first.takeIf { it >= minWidth && room - first >= minWidth }
+}
+
+/**
+ * A round chart and what goes with it ([beside]: its legend, or tiles). Side by side when there's
+ * room for [beside], as wide as it needs to be, next to a chart at least [minChart] across; the
+ * chart is then as big as the room allows, up to [maxChart]. When there isn't, the chart goes
+ * on top ([alignment] across the width), [maxChart] across, and [beside] gets the whole width
+ * under it. So a long name in a legend is never cut short to make room for the chart: on a
+ * phone held upright the chart goes above it, and beside it where there's room.
+ */
+@Composable
+internal fun ChartBeside(
+    modifier: Modifier = Modifier,
+    minChart: Dp = 112.dp,
+    maxChart: Dp = 160.dp,
+    gap: Dp = 20.dp,
+    gapUnder: Dp = 16.dp,
+    alignment: Alignment.Horizontal = Alignment.CenterHorizontally,
+    chart: @Composable () -> Unit,
+    beside: @Composable () -> Unit,
+) {
+    Layout(
+        content = {
+            Box(propagateMinConstraints = true) { chart() }
+            Box(propagateMinConstraints = true) { beside() }
+        },
+        modifier = modifier,
+    ) { measurables, constraints ->
+        val (chartPart, besidePart) = measurables
+        val gapPx = gap.roundToPx()
+        val maxChartPx = maxChart.roundToPx()
+        val needs = besidePart.maxIntrinsicWidth(Constraints.Infinity)
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else maxChartPx + gapPx + needs
+        val size = chartBesideSize(width, needs, gapPx, minChart.roundToPx(), maxChartPx)
+        if (size != null) {
+            val chart = chartPart.measure(Constraints.fixed(size, size))
+            val next = besidePart.measure(Constraints.fixedWidth(width - size - gapPx))
+            // Their heights from the sizes asked for, so that asking how tall it is comes out the same.
+            val height = max(size, next.height)
+            layout(width, height) {
+                chart.placeRelative(0, (height - size) / 2)
+                next.placeRelative(size + gapPx, (height - next.height) / 2)
+            }
+        } else {
+            val chartSize = min(maxChartPx, width)
+            val chart = chartPart.measure(Constraints.fixed(chartSize, chartSize))
+            val under = besidePart.measure(Constraints.fixedWidth(width))
+            val space = gapUnder.roundToPx()
+            layout(width, chartSize + space + under.height) {
+                chart.placeRelative(alignment.align(chartSize, width, LayoutDirection.Ltr), 0)
+                under.placeRelative(0, chartSize + space)
+            }
+        }
+    }
+}
+
+/**
+ * How big a chart can be in [width] beside something [needs] wide, [gap] apart: as big as the room
+ * allows, up to [maxChart]; null when that's less than [minChart], and the chart goes on top.
+ */
+internal fun chartBesideSize(width: Int, needs: Int, gap: Int, minChart: Int, maxChart: Int): Int? {
+    val room = width - gap - needs
+    return if (room >= minChart) min(room, maxChart) else null
+}
+
+/**
+ * [content]'s items in rows, as many to a row as fit of [columns] (the numbers allowed, most
+ * first; the last when none fits): each item at least [minItemWidth] wide, and with [byContent]
+ * as wide as the widest of them needs to be, so none is cut short. The items in a row share its
+ * width equally, and each is as tall as the tallest of them. How wide it needs to be (its
+ * intrinsic width) is one column's width, so that [ChartBeside] puts it beside a chart when one
+ * column fits there.
+ */
+@Composable
+internal fun AdaptiveGrid(
+    columns: List<Int>,
+    modifier: Modifier = Modifier,
+    gap: Dp = CardGap,
+    rowGap: Dp = gap,
+    minItemWidth: Dp = 0.dp,
+    byContent: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val policy = remember(columns, gap, rowGap, minItemWidth, byContent) { AdaptiveGridPolicy(columns, gap, rowGap, minItemWidth, byContent) }
+    Layout(content, modifier, policy)
+}
+
+private class AdaptiveGridPolicy(
+    private val columns: List<Int>,
+    private val gap: Dp,
+    private val rowGap: Dp,
+    private val minItemWidth: Dp,
+    private val byContent: Boolean,
+) : MeasurePolicy {
+
+    /** How wide an item needs to be. */
+    private fun Density.needs(items: List<IntrinsicMeasurable>): Int {
+        val least = minItemWidth.roundToPx()
+        return if (byContent) max(least, items.maxOfOrNull { it.maxIntrinsicWidth(Constraints.Infinity) } ?: 0) else least
+    }
+
+    /** How many to a row in [width], and how wide each is. */
+    private fun Density.grid(items: List<IntrinsicMeasurable>, width: Int): Pair<Int, Int> {
+        val gapPx = gap.roundToPx()
+        val n = gridColumns(width, needs(items), gapPx, columns)
+        return n to ((width - gapPx * (n - 1)) / n).coerceAtLeast(0)
+    }
+
+    override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else needs(measurables)
+        if (measurables.isEmpty()) return layout(width, 0) {}
+        val (n, itemWidth) = grid(measurables, width)
+        val rows = measurables.chunked(n).map { row ->
+            val tallest = row.maxOf { it.minIntrinsicHeight(itemWidth) }
+            row.map { it.measure(Constraints(itemWidth, itemWidth, tallest, Constraints.Infinity)) }
+        }
+        val heights = rows.map { row -> row.maxOf { it.height } }
+        val gapPx = gap.roundToPx()
+        val rowGapPx = rowGap.roundToPx()
+        return layout(width, heights.sum() + rowGapPx * (rows.size - 1)) {
+            var y = 0
+            rows.forEachIndexed { r, row ->
+                row.forEachIndexed { k, item -> item.placeRelative(k * (itemWidth + gapPx), y) }
+                y += heights[r] + rowGapPx
+            }
+        }
+    }
+
+    private fun IntrinsicMeasureScope.height(items: List<IntrinsicMeasurable>, width: Int, of: (IntrinsicMeasurable, Int) -> Int): Int {
+        if (items.isEmpty()) return 0
+        val (n, itemWidth) = grid(items, width)
+        val rows = items.chunked(n)
+        return rows.sumOf { row -> row.maxOf { of(it, itemWidth) } } + rowGap.roundToPx() * (rows.size - 1)
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int) = needs(measurables)
+
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int) = needs(measurables)
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int) =
+        height(measurables, width) { item, w -> item.minIntrinsicHeight(w) }
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int) =
+        height(measurables, width) { item, w -> item.maxIntrinsicHeight(w) }
+}
+
+/** How many of [choices] (most first) fit across [width]: items [needs] wide, [gap] apart. The last choice when none does. */
+internal fun gridColumns(width: Int, needs: Int, gap: Int, choices: List<Int>): Int =
+    choices.firstOrNull { n -> n * needs + (n - 1) * gap <= width } ?: choices.last()
+
+/**
+ * How tall a chart is: [tall], or in a short window (a phone held sideways) [share] of its
+ * height, so that the chart fits on the screen with its card's title; never under [least].
+ */
+@Composable
+internal fun heightForWindow(tall: Dp, least: Dp, share: Float): Dp =
+    (LocalWindowInfo.current.containerDpSize.height * share).coerceIn(least, tall)
 
 /** Between cards. */
 internal val CardGap = 16.dp

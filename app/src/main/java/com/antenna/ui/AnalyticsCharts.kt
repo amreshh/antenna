@@ -39,7 +39,11 @@ import kotlin.math.roundToInt
 // waffle, a treemap and a heatmap. What they need worked out (where tiles go, which step of
 // a ramp a cell is) is in plain functions at the end, for the tests.
 
-/** A ring: [fraction] of it in [color], from 12 o'clock clockwise with round ends, on [track]; [content] in the middle. */
+/**
+ * A ring: [fraction] of it in [color], from 12 o'clock clockwise with round ends, on [track];
+ * [content] in the middle. [size] across, unless it's given another size ([ChartBeside]): the
+ * [stroke] keeps its share of it.
+ */
 @Composable
 internal fun Ring(
     fraction: Float,
@@ -52,7 +56,7 @@ internal fun Ring(
 ) {
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            val w = stroke.toPx()
+            val w = stroke.toPx() * this.size.minDimension / size.toPx()
             val topLeft = Offset(w / 2, w / 2)
             val arc = Size(this.size.width - w, this.size.height - w)
             drawArc(track, 0f, 360f, useCenter = false, topLeft = topLeft, size = arc, style = Stroke(w))
@@ -63,7 +67,11 @@ internal fun Ring(
     }
 }
 
-/** A donut of [parts] (value, colour), from 12 o'clock clockwise, with [gap] between them; [content] in the middle. */
+/**
+ * A donut of [parts] (value, colour), from 12 o'clock clockwise, with [gap] between them;
+ * [content] in the middle. [size] across, unless it's given another size ([ChartBeside]): the
+ * [stroke] keeps its share of it.
+ */
 @Composable
 internal fun Donut(
     parts: List<Pair<Long, Color>>,
@@ -76,7 +84,7 @@ internal fun Donut(
     val track = LocalAnalytics.current.track
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            val w = stroke.toPx()
+            val w = stroke.toPx() * this.size.minDimension / size.toPx()
             val topLeft = Offset(w / 2, w / 2)
             val arc = Size(this.size.width - w, this.size.height - w)
             val shown = parts.filter { it.first > 0 }
