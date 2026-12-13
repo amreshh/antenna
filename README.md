@@ -110,8 +110,8 @@
   no video lengths, so they're fetched from each channel's Videos tab (about 45 KB) only for
   videos on screen, once per channel, and kept with the feed.
 - **Watch later:** save any video from its ⋮ menu, or with the bookmark next to Subscribe on the one you're
-  watching. The Watch later tab lists them, newest first; Remove watched clears the ones
-  you've finished.
+  watching. The Watch later tab lists them, newest first; the 🗑 button at the top clears the
+  ones you've finished, once you've confirmed it.
 - Share a YouTube link to Antenna, or open youtube.com / youtu.be video links with it, to play it
   (from the time in the link, if it has one: `t=754`, `t=1h2m3s`).
 - **Nothing leaves the phone:** history and subscriptions aren't included in Google Drive
@@ -129,8 +129,8 @@
   feed as it last loaded, while the fresh one loads. Videos show their length, like everywhere
   else. Shorts are kept apart: the feed shows the
   other videos, and the Shorts chip above them shows the Shorts, in a grid of tall
-  thumbnails. On tablets your channels are
-  listed beside them, by new activity, A–Z or category; tap one to see only its videos, as far
+  thumbnails. Your channels are listed beside them on tablets, and in a row above them on
+  phones, by new activity, A–Z or category; tap one to see only its videos, as far
   back as you scroll: the feed has each channel's last 15 uploads, Shorts among them, so the
   rest come from the channel's Videos tab, 30 at a time. A blue
   dot, like YouTube's, marks a channel with an upload from the last week that wasn't there yet
@@ -419,7 +419,7 @@ app/src/main/java/com/antenna/
 └── ui/                           Compose screens: the tabs (ForYouTab.kt,
                                   SubscriptionsScreens.kt with the feed and channel list,
                                   WatchLaterTab.kt, HistoryTab.kt; Analytics below), search,
-                                  channel pages, settings, VideoLayouts.kt (phone rows / tablet grid),
+                                  channel pages, settings, VideoLayouts.kt (the grid of video cards),
                                   AppBars.kt (the top bar, its search box and the tabs'
                                   dock), Glass.kt (the frosted glass, and the colours behind
                                   it), and the player: PlayerViewModel.kt (playback, skip loop,

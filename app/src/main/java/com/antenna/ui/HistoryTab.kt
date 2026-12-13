@@ -33,10 +33,9 @@ fun HistoryTab(onOpenVideo: OpenVideo, onOpenChannel: (Channel) -> Unit, modifie
     }
     // Videos watched before the history kept avatars get theirs from elsewhere (withAvatars).
     val videos = remember(sorted, subscribed) { sorted.map { it.video }.withAvatars(entries, subscribed) }
-    VideoGrid(modifier) { wide ->
+    VideoGrid(modifier) {
         videoItems(
             videos,
-            wide,
             onClick = onOpenVideo,
             onChannelClick = onOpenChannel,
             trailing = { video ->

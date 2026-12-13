@@ -247,7 +247,7 @@ internal fun GlassIconButton(icon: ImageVector, contentDescription: String, onCl
     }
 }
 
-/** A glass pill with words in it, for an action on the top bar ("Remove watched"). */
+/** A glass pill with words in it, for an action on the top bar (Import, in Manage subscriptions). */
 @Composable
 internal fun GlassTextButton(text: String, onClick: () -> Unit) {
     val glass = glassColors()

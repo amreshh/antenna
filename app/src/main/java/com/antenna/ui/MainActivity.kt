@@ -43,6 +43,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -294,6 +295,8 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, channel: Channel?, 
     // screen replaces it, so Back from a channel returns to the same spot in the results.
     val tabsState = rememberSaveableStateHolder()
     var confirmClearHistory by remember { mutableStateOf(false) }
+    /** How many watched videos Remove watched would take off Watch later, while it asks; 0 otherwise. */
+    var confirmRemoveWatched by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val prefs = remember(context) { Prefs(context) }
     /** Taps on the tab that's showing ([LocalScrollToTop]). */
@@ -357,6 +360,26 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, channel: Channel?, 
     }
     BackHandler(enabled = searching) { closeSearch() }
 
+    if (confirmRemoveWatched > 0) {
+        val n = confirmRemoveWatched
+        FrostedDialog(
+            onDismissRequest = { confirmRemoveWatched = 0 },
+            title = { Text("Remove watched videos?") },
+            text = { Text(if (n == 1) "This takes the video you've watched off Watch later." else "This takes the $n videos you've watched off Watch later.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val history = WatchHistoryStore.get(context)
+                    val removed = WatchLaterStore.get(context).removeWatched { history.entryFor(it.url)?.isWatched == true }
+                    confirmRemoveWatched = 0
+                    GlassToast.show("Removed $removed watched video${if (removed == 1) "" else "s"}")
+                }) { Text("Remove") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoveWatched = 0 }) { Text("Cancel") }
+            },
+        )
+    }
+
     if (confirmClearHistory) {
         FrostedDialog(
             onDismissRequest = { confirmClearHistory = false },
@@ -398,11 +421,11 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, channel: Channel?, 
                         when (tab) {
                             Tab.Subscriptions -> GlassIconButton(Icons.Default.Edit, contentDescription = "Manage subscriptions", onClick = { overlay = Overlay.Channels })
                             Tab.History -> GlassIconButton(Icons.Default.Delete, contentDescription = "Clear history", onClick = { confirmClearHistory = true })
-                            Tab.WatchLater -> GlassTextButton("Remove watched", onClick = {
+                            // A trash can, as on History; it asks first, as the icon doesn't say which go.
+                            Tab.WatchLater -> GlassIconButton(Icons.Default.Delete, contentDescription = "Remove watched videos", onClick = {
                                 val history = WatchHistoryStore.get(context)
-                                val removed = WatchLaterStore.get(context).removeWatched { history.entryFor(it.url)?.isWatched == true }
-                                val message = if (removed == 0) "No watched videos to remove" else "Removed $removed watched video${if (removed == 1) "" else "s"}"
-                                GlassToast.show(message)
+                                val watched = WatchLaterStore.get(context).videos.value.count { history.entryFor(it.url)?.isWatched == true }
+                                if (watched == 0) GlassToast.show("No watched videos to remove") else confirmRemoveWatched = watched
                             })
                             Tab.ForYou, Tab.Analytics -> Unit
                         }
@@ -488,18 +511,18 @@ private fun SearchResults(
     modifier: Modifier,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    VideoGrid(modifier) { wide ->
+    VideoGrid(modifier) {
         val error = state.error
         if (error != null && state.items.isEmpty()) {
             fullWidthItem(key = "error") {
                 Text(
                     error,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = if (wide) 0.dp else 16.dp, vertical = 16.dp).testTag(TAG_SEARCH_ERROR),
+                    modifier = Modifier.padding(vertical = 16.dp).testTag(TAG_SEARCH_ERROR),
                 )
             }
         }
-        videoItems(state.items, wide, onClick = onOpenVideo, onChannelClick = onOpenChannel)
+        videoItems(state.items, onClick = onOpenVideo, onChannelClick = onOpenChannel)
         if (state.items.isEmpty()) {
             if (state.loading) {
                 fullWidthItem {
@@ -510,7 +533,7 @@ private fun SearchResults(
             }
         } else if (state.loading || state.canLoadMore) {
             // At the bottom: the next page, or why it didn't load, with Try again.
-            loadMoreItem(state.loading, state.moreError, loaded = state.items.size, onLoadMore = vm::loadMore, inset = if (wide) 0.dp else 16.dp)
+            loadMoreItem(state.loading, state.moreError, loaded = state.items.size, onLoadMore = vm::loadMore)
         }
     }
 }

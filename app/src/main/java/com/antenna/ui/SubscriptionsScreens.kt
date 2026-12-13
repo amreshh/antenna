@@ -39,7 +39,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -80,6 +79,10 @@ import com.antenna.data.VideoItem
 import com.antenna.data.WatchHistoryStore
 import com.antenna.data.channelFeed
 import com.antenna.data.videoIdOf
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.lazy.LazyRow
 
 /** How the channel list next to the feed is ordered. */
 private enum class ChannelSort(val label: String) {
@@ -98,9 +101,9 @@ private enum class ChannelSort(val label: String) {
 }
 
 /**
- * The Subscriptions tab: newest uploads from every channel you follow. On big screens, the
- * channels are listed on the left (by new activity, A–Z or category); tapping one shows only
- * its videos.
+ * The Subscriptions tab: newest uploads from every channel you follow, and the channels (by new
+ * activity, A–Z or category): listed on the left where there's room, else in a row that scrolls
+ * sideways over the feed. Tapping one shows only its videos.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -131,10 +134,10 @@ fun FeedTab(
     var sort by rememberSaveable { mutableStateOf(ChannelSort.NewActivity) }
     /** The channel picked in the list (its url), or null for all of them. */
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
-    // The list is only there in a wide window: in a narrow one (split screen), all of them,
-    // with no way to pick another. One you've unsubscribed from since counts as none.
+    // The channels are listed beside the feed in a wide window, and over it in a narrow one.
+    // One you've unsubscribed from since counts as none.
     val wide = isWideWindow()
-    val selected = picked?.takeIf { url -> wide && channels.any { it.url == url } }
+    val selected = picked?.takeIf { url -> channels.any { it.url == url } }
     /** Shorts instead of the other videos (the pill above the feed). */
     var showShorts by rememberSaveable { mutableStateOf(false) }
 
@@ -174,7 +177,7 @@ fun FeedTab(
     }
     // Shorts on their own, so they don't crowd out the videos.
     val (shorts, videos) = remember(visible) { visible.partition { it.isShort } }
-    val feed = @Composable { m: Modifier ->
+    val feed = @Composable { m: Modifier, strip: (@Composable () -> Unit)? ->
         FeedGrid(
             state, videos, shorts,
             showShorts = showShorts && shorts.isNotEmpty(),
@@ -188,6 +191,7 @@ fun FeedTab(
                 vm.unsubscribe(channel)
             },
             onLoadMore = { selected?.let(vm::loadMoreVideos) },
+            channelStrip = strip,
             modifier = m,
         )
     }
@@ -251,10 +255,12 @@ fun FeedTab(
                 withNew = withNew,
                 modifier = Modifier.width(280.dp).fillMaxHeight(),
             )
-            feed(Modifier.weight(1f).fillMaxHeight())
+            feed(Modifier.weight(1f).fillMaxHeight(), null)
         }
     } else {
-        feed(modifier)
+        feed(modifier) {
+            ChannelStrip(sortedChannels, sort = sort, onSort = { sort = it }, selected = selected, onSelect = onSelect, withNew = withNew)
+        }
     }
 }
 
@@ -276,24 +282,7 @@ private fun ChannelList(
 ) {
     val bars = LocalBars.current
     Column(modifier) {
-        var menu by remember { mutableStateOf(false) }
-        Box(Modifier.padding(start = 8.dp, top = bars.top + 4.dp)) {
-            TextButton(onClick = { menu = true }) {
-                Text(sort.label, style = MaterialTheme.typography.titleSmall)
-                Icon(Icons.Default.ArrowDropDown, contentDescription = "Sort channels")
-            }
-            GlassMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                ChannelSort.entries.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(option.label) },
-                        onClick = {
-                            onSort(option)
-                            menu = false
-                        },
-                    )
-                }
-            }
-        }
+        ChannelSortButton(sort, onSort, Modifier.padding(start = 8.dp, top = bars.top + 4.dp))
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = bars.bottom + 4.dp)) {
             item(key = "all") {
                 ChannelEntry(
@@ -336,6 +325,121 @@ private fun ChannelList(
                 items(channels, key = { it.url }) { Entry(it, Modifier.animateItem()) }
             }
         }
+    }
+}
+
+/** The order of the channels ("New activity ⌄"): tap to pick another. Over the list of them, and over the row of them on a phone. */
+@Composable
+private fun ChannelSortButton(sort: ChannelSort, onSort: (ChannelSort) -> Unit, modifier: Modifier = Modifier) {
+    var menu by remember { mutableStateOf(false) }
+    Box(modifier) {
+        TextButton(onClick = { menu = true }) {
+            Text(sort.label, style = MaterialTheme.typography.titleSmall)
+            Icon(Icons.Default.ArrowDropDown, contentDescription = "Sort channels")
+        }
+        GlassMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            ChannelSort.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.label) },
+                    onClick = {
+                        onSort(option)
+                        menu = false
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The channels you follow in a row that scrolls sideways, at the top of the feed, where there
+ * isn't room for their list beside it (a phone held upright): the same as the list, with the
+ * order over it, All first, then each channel's picture with its name under it and a blue dot
+ * for new uploads. The one picked is highlighted, as in the list.
+ */
+@Composable
+private fun ChannelStrip(
+    channels: List<Channel>,
+    sort: ChannelSort,
+    onSort: (ChannelSort) -> Unit,
+    selected: String?,
+    onSelect: (String?) -> Unit,
+    withNew: Set<String>,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        ChannelSortButton(sort, onSort, Modifier.offset(x = (-12).dp))
+        // Out to the screen's edges, past the grid's padding, so it scrolls from edge to edge.
+        LazyRow(
+            Modifier.layout { measurable, constraints ->
+                val bleed = StripBleed.roundToPx()
+                val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + 2 * bleed, minWidth = constraints.minWidth + 2 * bleed))
+                layout(constraints.maxWidth, placeable.height) { placeable.place(-bleed, 0) }
+            },
+            contentPadding = PaddingValues(horizontal = StripBleed - 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            item(key = "all") {
+                StripEntry("All", selected = selected == null, onClick = { onSelect(null) }) {
+                    Box(
+                        Modifier.size(StripAvatar).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.List, contentDescription = null, modifier = Modifier.size(24.dp))
+                    }
+                }
+            }
+            items(channels, key = { it.url }) { channel ->
+                StripEntry(
+                    channel.name,
+                    selected = selected == channel.url,
+                    onClick = { onSelect(channel.url) },
+                    newUploads = channel.url in withNew,
+                    modifier = Modifier.animateItem(),
+                ) {
+                    ChannelAvatar(channel.avatarUrl, Modifier.size(StripAvatar))
+                }
+            }
+        }
+    }
+}
+
+/** How far the row of channels reaches past the grid's padding: out to the screen's edges. */
+private val StripBleed = 16.dp
+private val StripAvatar = 48.dp
+
+/** A channel in the row of them ([ChannelStrip]): its picture with its name under it; highlighted when picked, as in the list. */
+@Composable
+private fun StripEntry(
+    name: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    newUploads: Boolean = false,
+    icon: @Composable () -> Unit,
+) {
+    val background = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.background
+    Column(
+        modifier
+            .width(72.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) background else Color.Transparent)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .semantics { if (newUploads) stateDescription = "New uploads" }
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box {
+            icon()
+            if (newUploads) NewUploadsDot(ring = background, Modifier.align(Alignment.BottomEnd).offset(x = 1.dp, y = 1.dp))
+        }
+        Text(
+            name,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+        )
     }
 }
 
@@ -412,6 +516,8 @@ private fun FeedGrid(
     channel: Channel?,
     onUnsubscribe: (Channel) -> Unit,
     onLoadMore: () -> Unit,
+    /** The channels in a row, at the top of the list (a phone held upright), or null. */
+    channelStrip: (@Composable () -> Unit)?,
     modifier: Modifier,
 ) {
     val bars = LocalBars.current
@@ -424,7 +530,7 @@ private fun FeedGrid(
             channel?.let { PickedChannelHeader(it, onOpenChannel, onUnsubscribe, Modifier.padding(horizontal = 16.dp)) }
             if (shorts.isNotEmpty()) VideosOrShorts(showShorts, onShowShorts, Modifier.padding(horizontal = 16.dp))
             CompositionLocalProvider(LocalBars provides if (above) bars.copy(top = 0.dp, cover = null) else bars) {
-                FeedList(state, videos, shorts, showShorts, onOpenVideo, onOpenChannel, onVideoShown, more, onLoadMore, Modifier.weight(1f))
+                FeedList(state, videos, shorts, showShorts, onOpenVideo, onOpenChannel, onVideoShown, more, onLoadMore, channelStrip, Modifier.weight(1f))
             }
         }
     }
@@ -442,27 +548,28 @@ private fun FeedList(
     onVideoShown: (VideoItem) -> Unit,
     more: ChannelVideos?,
     onLoadMore: () -> Unit,
+    channelStrip: (@Composable () -> Unit)?,
     modifier: Modifier,
 ) {
-    // The status lines in line with the list: phone rows have no room around them,
-    // the grids' cards do.
     if (showShorts) {
         ShortsGrid(modifier) {
-            feedStatus(state, inset = 0.dp)
+            channelStrip?.let { strip -> fullWidthItem(key = "channels") { strip() } }
+            feedStatus(state)
             shortItems(shorts, onClick = onOpenVideo)
         }
     } else {
-        VideoGrid(modifier) { wide ->
-            feedStatus(state, inset = if (wide) 0.dp else 16.dp)
+        VideoGrid(modifier) {
+            channelStrip?.let { strip -> fullWidthItem(key = "channels") { strip() } }
+            feedStatus(state)
             videoItems(
-                videos, wide,
+                videos,
                 onClick = onOpenVideo,
                 onChannelClick = onOpenChannel,
                 onShown = onVideoShown,
             )
             // Until all of the picked channel's Videos tab is loaded.
             if (more != null && (more.hasMore || more.loading || more.error != null)) {
-                loadMoreItem(more.loading, more.error, loaded = more.videos.size, onLoadMore, inset = if (wide) 0.dp else 16.dp)
+                loadMoreItem(more.loading, more.error, loaded = more.videos.size, onLoadMore)
             }
         }
     }
@@ -520,11 +627,11 @@ internal fun ConfirmUnsubscribe(channelName: String, onConfirm: () -> Unit, onDi
     )
 }
 
-/** How the refresh is going, and what went wrong, above the feed; [inset] from the sides. */
-private fun LazyGridScope.feedStatus(state: FeedUiState, inset: Dp) {
+/** How the refresh is going, and what went wrong, above the feed. */
+private fun LazyGridScope.feedStatus(state: FeedUiState) {
     state.progress?.let { (done, total) ->
         fullWidthItem {
-            Column(Modifier.padding(horizontal = inset, vertical = 8.dp)) {
+            Column(Modifier.padding(vertical = 8.dp)) {
                 LinearProgressIndicator(
                     progress = { if (total == 0) 0f else done.toFloat() / total },
                     modifier = Modifier.fillMaxWidth(),
@@ -539,7 +646,7 @@ private fun LazyGridScope.feedStatus(state: FeedUiState, inset: Dp) {
     }
     state.error?.let { err ->
         fullWidthItem {
-            Text(err, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = inset, vertical = 16.dp))
+            Text(err, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp))
         }
     }
     if (state.failedChannels.isNotEmpty()) {
@@ -550,7 +657,7 @@ private fun LazyGridScope.feedStatus(state: FeedUiState, inset: Dp) {
                     if (state.failedChannels.size > 5) "…" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = inset, vertical = 4.dp),
+                modifier = Modifier.padding(vertical = 4.dp),
             )
         }
     }
