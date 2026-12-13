@@ -79,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
@@ -123,7 +124,6 @@ internal class HiddenFromForYou(
  */
 internal fun LazyListScope.content(
     n: Analytics,
-    wide: Boolean,
     none: String?,
     avatars: Map<String, String>,
     pick: (StatsFilter) -> Unit,
@@ -138,19 +138,18 @@ internal fun LazyListScope.content(
         item(key = "channels") { TopChannelsCard(n.forCard(Kind.Channel), n.picked(Kind.Channel), pick, onOpenChannel) }
         item(key = "categories") {
             CardPair(
-                wide,
                 { m -> CategoriesCard(n.forCard(Kind.Category), anySaved = n.all.withCategory > 0, n.picked(Kind.Category), pick, m) },
                 { m -> SubscriptionsCard(n.forCard(Kind.Subscribed), n.picked(Kind.Subscribed), pick, m) },
             )
         }
         val toSubscribe = n.forCard(Kind.Subscribed).unsubscribedChannels
         if (toSubscribe.isNotEmpty()) {
-            item(key = "worthSubscribing") { WorthSubscribingCard(toSubscribe, avatars, wide, onSubscribe, onOpenChannel) }
+            item(key = "worthSubscribing") { WorthSubscribingCard(toSubscribe, avatars, onSubscribe, onOpenChannel) }
         }
     }
     // Which you've stopped watching: about all of them and the last 3 months, so not with picks or zoomed in.
     val unwatched = n.unwatchedSubscriptions?.takeIf { n.filters.isEmpty() && n.hours == null }
-    if (!unwatched.isNullOrEmpty()) item(key = "unwatched") { NotWatchedCard(unwatched, wide, onUnsubscribe, onOpenChannel) }
+    if (!unwatched.isNullOrEmpty()) item(key = "unwatched") { NotWatchedCard(unwatched, onUnsubscribe, onOpenChannel) }
     // The app's own numbers (what you hid), not the history's: picks can't narrow them.
     if (n.filters.isEmpty()) item(key = "notInterested") { NotInterestedCard(hidden) }
 }
@@ -194,7 +193,8 @@ private fun TopChannelsCard(stats: WatchStats, picked: StatsFilter?, onPick: (St
             onOpen = { ch -> ch.url?.let { onOpenChannel(Channel(it, ch.name)) } ?: channelPick(ch) },
             onPick = channelPick,
             onShowAll = { all = true },
-            modifier = Modifier.padding(top = 18.dp).fillMaxWidth().height(290.dp),
+            // Shorter in a short window (a phone held sideways), to fit on the screen with its title.
+            modifier = Modifier.padding(top = 18.dp).fillMaxWidth().height(heightForWindow(290.dp, least = 200.dp, share = 0.55f)),
         )
         if (all && channels.size > TILES) {
             Column(Modifier.padding(top = 16.dp)) {
@@ -596,7 +596,10 @@ private fun TipAt(anchor: Rect, modifier: Modifier, content: @Composable () -> U
 
 // --- Categories, and subscriptions ---------------------------------------------------------------
 
-/** YouTube's categories of what you watch: a donut of the top four and the rest, the list beside it; "All" lists every one. Each a pick. */
+/**
+ * YouTube's categories of what you watch: a donut of the top four and the rest, the list beside
+ * it (or under it, where the names wouldn't fit beside it); "All" lists every one. Each a pick.
+ */
 @Composable
 private fun CategoriesCard(stats: WatchStats, anySaved: Boolean, picked: StatsFilter?, onPick: (StatsFilter) -> Unit, modifier: Modifier) {
     val c = LocalAnalytics.current
@@ -630,7 +633,7 @@ private fun CategoriesCard(stats: WatchStats, anySaved: Boolean, picked: StatsFi
         }
         // In the middle: the picked one's share, else the top one's.
         val middle = categories.firstOrNull { it.key == selected } ?: categories.first()
-        Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        ChartBeside(Modifier.padding(top = 16.dp), chart = {
             Donut(
                 shown.indices.map { shown[it].watchedMs to shade(it) } + listOfNotNull((othersMs to c.other).takeIf { othersMs > 0 }),
                 size = 160.dp,
@@ -640,12 +643,14 @@ private fun CategoriesCard(stats: WatchStats, anySaved: Boolean, picked: StatsFi
                         (if (othersMs > 0) ", ${others.size} others ${percent(othersMs, total)}" else "")
                 },
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 26.dp)) {
-                    Text(percent(middle.watchedMs, total), style = numberStyle(26.sp), color = c.text)
+                // Inside the hole at any size the donut is drawn at.
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth(0.675f)) {
+                    Text(percent(middle.watchedMs, total), style = numberStyle(26.sp), color = c.text, maxLines = 1)
                     Text(middle.name, style = AnalyticsText.axis, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 }
             }
-            Column(Modifier.weight(1f)) {
+        }) {
+            Column {
                 shown.forEachIndexed { i, cat ->
                     ListRow(
                         label = cat.name,
@@ -688,7 +693,7 @@ private fun CategoriesCard(stats: WatchStats, anySaved: Boolean, picked: StatsFi
     }
 }
 
-/** The share of your watch time from channels you subscribe to, as a ring, and both parts beside it, each a pick. */
+/** The share of your watch time from channels you subscribe to, as a ring, and both parts beside it (or under it), each a pick. */
 @Composable
 private fun SubscriptionsCard(stats: WatchStats, picked: StatsFilter?, onPick: (StatsFilter) -> Unit, modifier: Modifier) {
     val c = LocalAnalytics.current
@@ -698,7 +703,7 @@ private fun SubscriptionsCard(stats: WatchStats, picked: StatsFilter?, onPick: (
     val total = subscribed + other
     AnalyticsCard(modifier) {
         CardHeader("Subscriptions", "Share of watch time from channels you follow")
-        Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        ChartBeside(Modifier.padding(top = 16.dp), chart = {
             Ring(
                 if (total > 0) subscribed.toFloat() / total else 0f,
                 c.accent.copy(alpha = if (selected == StatsFilter.NOT_SUBSCRIBED) 0.3f else 1f),
@@ -707,11 +712,12 @@ private fun SubscriptionsCard(stats: WatchStats, picked: StatsFilter?, onPick: (
                 track = c.notSubscribed.copy(alpha = if (selected == StatsFilter.SUBSCRIBED) 0.3f else 1f),
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(percent(subscribed, total), style = numberStyle(32.sp), color = c.text)
-                    Text("subscribed", style = AnalyticsText.axis, color = c.textMuted)
+                    Text(percent(subscribed, total), style = numberStyle(32.sp), color = c.text, maxLines = 1)
+                    Text("subscribed", style = AnalyticsText.axis, color = c.textMuted, maxLines = 1)
                 }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        }) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 ShareTile(c.accent, "Subscribed", subscribed, dimmed = selected == StatsFilter.NOT_SUBSCRIBED) {
                     onPick(StatsFilter(Kind.Subscribed, StatsFilter.SUBSCRIBED, "Channels you subscribe to"))
                 }
@@ -755,14 +761,13 @@ private fun ShareTile(color: Color, label: String, ms: Long, dimmed: Boolean, on
 private fun WorthSubscribingCard(
     channels: List<ChannelTime>,
     avatars: Map<String, String>,
-    wide: Boolean,
     onSubscribe: (ChannelTime) -> Unit,
     onOpenChannel: (Channel) -> Unit,
 ) {
     val times = WatchStats.MIN_VIDEOS_TO_SUBSCRIBE.let { if (it == 2) "twice" else "$it times" }
     AnalyticsCard(Modifier.fillMaxWidth()) {
         CardHeader("Worth subscribing to?", "Channels you came back to at least $times · ${channels.size}")
-        ChannelRow(channels, key = { it.key }, wide, Modifier.padding(top = 16.dp)) { ch, m ->
+        ChannelRow(channels, key = { it.key }, name = { it.name }, Modifier.padding(top = 16.dp)) { ch, m, nameSlack ->
             val avatar = avatars[ch.key]
             ChannelTile(
                 name = ch.name,
@@ -773,8 +778,8 @@ private fun WorthSubscribingCard(
                 outlined = false,
                 onAction = { onSubscribe(ch) },
                 onOpen = ch.url?.let { url -> { onOpenChannel(Channel(url, ch.name, avatar)) } },
-                twoLineName = true,
                 modifier = m,
+                nameSlack = nameSlack,
             )
         }
     }
@@ -782,10 +787,14 @@ private fun WorthSubscribingCard(
 
 /** The channels you subscribe to but haven't watched in 3 months: a tile for each, with Unsubscribe. */
 @Composable
-private fun NotWatchedCard(channels: List<Channel>, wide: Boolean, onUnsubscribe: (Channel) -> Unit, onOpenChannel: (Channel) -> Unit) {
+private fun NotWatchedCard(channels: List<Channel>, onUnsubscribe: (Channel) -> Unit, onOpenChannel: (Channel) -> Unit) {
     var all by rememberSaveable { mutableStateOf(false) }
-    val first = if (wide) 10 else 4
     AnalyticsCard(Modifier.fillMaxWidth()) {
+      BoxWithConstraints {
+        val columns = tileColumns(maxWidth)
+        // Two rows at first.
+        val first = columns * 2
+        Column {
         CardHeader(
             "Not watched in 3 months",
             "Channels you subscribe to",
@@ -795,7 +804,7 @@ private fun NotWatchedCard(channels: List<Channel>, wide: Boolean, onUnsubscribe
                 null
             },
         )
-        ChannelGrid(if (all) channels else channels.take(first), wide, Modifier.padding(top = 16.dp)) { ch, m ->
+        ChannelGrid(if (all) channels else channels.take(first), columns, Modifier.padding(top = 16.dp)) { ch, m ->
             ChannelTile(
                 name = ch.name,
                 key = ch.url,
@@ -808,16 +817,26 @@ private fun NotWatchedCard(channels: List<Channel>, wide: Boolean, onUnsubscribe
                 modifier = m,
             )
         }
+        }
+      }
     }
 }
 
 /** Room between channels' tiles. */
 private val TileSpacing = 12.dp
 
-/** [items] as tiles, five to a row (two on a phone), each row as tall as its tallest. */
+/** The narrowest a channel's tile gets: room for its picture, two lines of name and Unsubscribe. */
+private val MinTileWidth = 140.dp
+
+/** How many channels' tiles go across [width]: as many as fit, two to five. */
+private fun tileColumns(width: Dp): Int = tileColumns(width.value, MinTileWidth.value, TileSpacing.value)
+
+/** How many tiles at least [least] wide, [gap] apart, go across [width]: as many as fit, two to five. */
+internal fun tileColumns(width: Float, least: Float, gap: Float): Int = ((width + gap) / (least + gap)).toInt().coerceIn(2, 5)
+
+/** [items] as tiles, [columns] to a row, each row as tall as its tallest. */
 @Composable
-private fun <T> ChannelGrid(items: List<T>, wide: Boolean, modifier: Modifier, tile: @Composable (T, Modifier) -> Unit) {
-    val columns = if (wide) 5 else 2
+private fun <T> ChannelGrid(items: List<T>, columns: Int, modifier: Modifier, tile: @Composable (T, Modifier) -> Unit) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(TileSpacing)) {
         items.chunked(columns).forEach { row ->
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(TileSpacing)) {
@@ -829,22 +848,40 @@ private fun <T> ChannelGrid(items: List<T>, wide: Boolean, modifier: Modifier, t
 }
 
 /**
- * [items] as tiles in a row that scrolls sideways, five to the width (two on a phone). When
- * there are more, a part of the next one shows too, and while some are past an edge, that
- * edge fades out and has a round arrow that scrolls a row's worth on.
+ * [items] as tiles in a row that scrolls sideways, as many to the width as fit (two to five).
+ * When there are more, a part of the next one shows too, and while some are past an edge, that
+ * edge fades out and has a round arrow that scrolls a row's worth on. The tiles are as tall as
+ * each other: tiles in a row that scrolls can't measure each other, so each gets the room the
+ * longest [name] takes more than its own (its name slack), to keep under its other lines.
  */
 @Composable
-private fun <T> ChannelRow(items: List<T>, key: (T) -> Any, wide: Boolean, modifier: Modifier, tile: @Composable (T, Modifier) -> Unit) {
-    val columns = if (wide) 5 else 2
+private fun <T> ChannelRow(items: List<T>, key: (T) -> Any, name: (T) -> String, modifier: Modifier, tile: @Composable (T, Modifier, Dp) -> Unit) {
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
     BoxWithConstraints(modifier.fillMaxWidth()) {
+        val columns = tileColumns(maxWidth)
         val width = if (items.size > columns) {
             (maxWidth - TileSpacing * columns) / (columns + 0.4f)
         } else {
             (maxWidth - TileSpacing * (columns - 1)) / columns
         }
-        val page = with(LocalDensity.current) { ((width + TileSpacing) * columns).toPx() }
+        val page = with(density) { ((width + TileSpacing) * columns).toPx() }
+        // How tall each name is in its tile, as ChannelTile sets it.
+        val nameWidth = with(density) { (width - TilePadding * 2).roundToPx() }.coerceAtLeast(0)
+        val nameHeights = remember(items, nameWidth, density) {
+            items.associate { item ->
+                key(item) to measurer.measure(
+                    name(item),
+                    TileNameStyle,
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 2,
+                    constraints = Constraints(maxWidth = nameWidth),
+                ).size.height
+            }
+        }
+        val tallest = nameHeights.values.maxOrNull() ?: 0
         // The tiles fade out at an edge with more past it. Not by painting the card's colour
         // over them: the card is see-through.
         val fadeStart by animateFloatAsState(if (state.canScrollBackward) 1f else 0f, label = "start fade")
@@ -874,7 +911,10 @@ private fun <T> ChannelRow(items: List<T>, key: (T) -> Any, wide: Boolean, modif
             state = state,
             horizontalArrangement = Arrangement.spacedBy(TileSpacing),
         ) {
-            items(items, key = key) { tile(it, Modifier.width(width)) }
+            items(items, key = key) { item ->
+                val slack = with(density) { (tallest - (nameHeights[key(item)] ?: tallest)).toDp() }
+                tile(item, Modifier.width(width), slack)
+            }
         }
         Box(Modifier.matchParentSize()) {
             RowEdge(state.canScrollBackward, forward = false, Modifier.align(Alignment.CenterStart)) { scope.launch { state.animateScrollBy(-page) } }
@@ -917,10 +957,17 @@ private fun RowEdge(visible: Boolean, forward: Boolean, modifier: Modifier, onSc
     }
 }
 
+/** Inside a channel's tile. */
+private val TilePadding = 16.dp
+
+/** A channel's name in its tile. */
+private val TileNameStyle = AnalyticsText.body.copy(fontWeight = FontWeight.SemiBold)
+
 /**
- * A channel's tile: its picture, name and [line], and a button (Subscribe, Unsubscribe) at the
- * bottom. Tapping the rest opens the channel. [twoLineName] keeps room for a second line of the
- * name, so that tiles in a row that scrolls, which can't measure each other, are all as tall.
+ * A channel's tile: its picture, name and [line] right under it, and a button (Subscribe,
+ * Unsubscribe) at the bottom. Tapping the rest opens the channel. Given a height (a row of a
+ * grid), the room it doesn't need goes over the button; in a row that scrolls, [nameSlack] (how
+ * much taller the longest name in the row is than this one) goes there, so the buttons line up.
  */
 @Composable
 private fun ChannelTile(
@@ -933,7 +980,7 @@ private fun ChannelTile(
     onAction: () -> Unit,
     onOpen: (() -> Unit)?,
     modifier: Modifier,
-    twoLineName: Boolean = false,
+    nameSlack: Dp? = null,
 ) {
     val c = LocalAnalytics.current
     Column(
@@ -941,16 +988,15 @@ private fun ChannelTile(
             .clip(RoundedCornerShape(18.dp))
             .background(c.raised)
             .then(if (onOpen != null) Modifier.clickable(onClickLabel = "Open the channel", onClick = onOpen) else Modifier)
-            .padding(16.dp),
+            .padding(TilePadding),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         ChannelBadge(name, key, avatarUrl, 48.dp)
         Text(
             name,
-            style = AnalyticsText.body.copy(fontWeight = FontWeight.SemiBold),
+            style = TileNameStyle,
             color = c.text,
             textAlign = TextAlign.Center,
-            minLines = if (twoLineName) 2 else 1,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 10.dp),
@@ -966,7 +1012,7 @@ private fun ChannelTile(
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
-        Spacer(Modifier.weight(1f).heightIn(min = 12.dp))
+        if (nameSlack != null) Spacer(Modifier.height(12.dp + nameSlack)) else Spacer(Modifier.weight(1f).heightIn(min = 12.dp))
         PillButton(action, onClick = onAction, outlined = outlined)
     }
 }

@@ -441,7 +441,8 @@ internal fun WatchTimeChart(
     Canvas(
         modifier
             .fillMaxWidth()
-            .height(ChartHeight)
+            // Shorter in a short window (a phone held sideways), to fit on the screen with the numbers over it.
+            .height(heightForWindow(ChartHeight, least = 180.dp, share = 0.5f))
             // The window works out the bars from this too, for the rest of the tab.
             .onSizeChanged { with(density) { window.measured((it.width - AxisWidth.toPx()).coerceAtLeast(1f), MinSlot.toPx()) } }
             .semantics {
