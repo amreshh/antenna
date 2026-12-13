@@ -4,7 +4,9 @@
   app may replace with one of the same name; Media3 finds the views by their ids), changed so
   that, like YouTube's, there's no dark bar along the bottom: the time sits in a pill on the
   left, and the buttons in one on the right: ⚙ (the app's quality and speed menu, PlayerScreen.kt)
-  and fullscreen. The seek bar is above them. The sizes are in values/dimens.xml.
+  and fullscreen. The seek bar is above them, with gaps between a video's chapters
+  (player/ChapterTimeBar.kt); the chapter playing is named in the time pill, which then opens
+  the list of them (player/ControlsChapters.kt). The sizes are in values/dimens.xml.
 
   Based on media3-ui 1.11.1. When Media3 is updated, compare its layout with this one.
 -->
@@ -26,7 +28,7 @@
       android:layout_height="0dp"
       android:background="@color/exo_black_opacity_60"/>
 
-  <FrameLayout android:id="@id/exo_bottom_bar"
+  <com.antenna.player.ControlsBottomBar android:id="@id/exo_bottom_bar"
       android:layout_width="match_parent"
       android:layout_height="@dimen/exo_styled_bottom_bar_height"
       android:layout_marginTop="@dimen/exo_styled_bottom_bar_margin_top"
@@ -46,17 +48,30 @@
         android:gravity="center_vertical"
         android:background="@drawable/player_controls_pill"
         android:layoutDirection="ltr"
-        android:importantForAccessibility="noHideDescendants">
+        android:importantForAccessibility="no">
 
+      <!-- The time isn't read out: the seek bar says it. The chapter is: it's a button. -->
       <TextView android:id="@id/exo_position"
-          style="@style/ExoStyledControls.TimeText.Position"/>
+          style="@style/ExoStyledControls.TimeText.Position"
+          android:importantForAccessibility="no"/>
 
       <TextView
           style="@style/ExoStyledControls.TimeText.Separator"
-          android:text="@string/player_time_separator"/>
+          android:text="@string/player_time_separator"
+          android:importantForAccessibility="no"/>
 
       <TextView android:id="@id/exo_duration"
-          style="@style/ExoStyledControls.TimeText.Duration"/>
+          style="@style/ExoStyledControls.TimeText.Duration"
+          android:importantForAccessibility="no"/>
+
+      <TextView android:id="@+id/player_chapter"
+          style="@style/ExoStyledControls.TimeText.Position"
+          android:text=""
+          android:singleLine="true"
+          android:ellipsize="end"
+          android:drawableEnd="@drawable/player_chevron"
+          android:drawablePadding="2dp"
+          android:visibility="gone"/>
 
     </LinearLayout>
 
@@ -111,9 +126,10 @@
 
     </HorizontalScrollView>
 
-  </FrameLayout>
+  </com.antenna.player.ControlsBottomBar>
 
-  <View android:id="@id/exo_progress_placeholder"
+  <com.antenna.player.ChapterTimeBar android:id="@id/exo_progress"
+      style="@style/ExoStyledControls.TimeBar"
       android:layout_width="match_parent"
       android:layout_height="@dimen/exo_styled_progress_layout_height"
       android:layout_gravity="bottom"

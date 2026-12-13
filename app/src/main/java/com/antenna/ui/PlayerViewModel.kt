@@ -48,6 +48,7 @@ import com.antenna.data.videoIdOf
 import com.antenna.data.watchUrl
 import com.antenna.data.youtubeVideoId
 import com.antenna.player.StreamPicker
+import com.antenna.player.chaptersOf
 import com.antenna.sponsorblock.Segment
 import com.antenna.sponsorblock.SponsorBlockClient
 import com.antenna.sponsorblock.SponsorCategory
@@ -86,6 +87,9 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
         /** Fresh links per video before giving up and showing the error. */
         const val MAX_REFRESHES = 3
+
+        /** How far the controls' ⟲ and ⟳ (and double-tapping the video) go back and forward. */
+        const val SEEK_INCREMENT_MS = 10_000L
 
         /** How far ahead the player buffers: it loads again below the first, and stops at the second. */
         const val MIN_BUFFER_MS = 15_000
@@ -236,6 +240,9 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     }
 
     private fun buildPlayer(): ExoPlayer = ExoPlayer.Builder(app, renderers())
+        // 10 seconds back and forward, as on YouTube: the controls' buttons and double-tapping the video.
+        .setSeekBackIncrementMs(SEEK_INCREMENT_MS)
+        .setSeekForwardIncrementMs(SEEK_INCREMENT_MS)
         // Pause for calls and other apps' audio, and when headphones are unplugged
         // (instead of carrying on through the speaker).
         .setAudioAttributes(
@@ -346,8 +353,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         expand()
     }
 
-    /** A link to the video that's open, with a time: plays it from there. */
-    private fun playFrom(ms: Long) {
+    /** A link to the video that's open, with a time, or one of its chapters: plays it from there. */
+    fun playFrom(ms: Long) {
         player.seekTo(ms)
         player.play()
     }
@@ -693,6 +700,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                     subscribers = formatCount(info.uploaderSubscriberCount, "subscriber"),
                     segments = null,
                     durationMs = info.duration * 1000,
+                    chapters = chaptersOf(info.streamSegments.orEmpty(), info.duration * 1000),
                     related = related,
                     stats = listOf(formatCount(info.viewCount, "view"), video.ageLabel())
                         .filter { it.isNotBlank() }

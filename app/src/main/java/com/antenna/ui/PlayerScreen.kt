@@ -2,6 +2,7 @@ package com.antenna.ui
 
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import android.view.Gravity
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.Icon
+import android.os.SystemClock
 import android.view.View
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
@@ -106,7 +108,11 @@ import com.antenna.data.Channel
 import com.antenna.data.OpenSource
 import com.antenna.data.VideoItem
 import com.antenna.data.formatDuration
+import com.antenna.player.Chapter
+import com.antenna.player.ControlsChapters
+import com.antenna.player.DoubleTapSeek
 import com.antenna.player.SeekBarSegments
+import com.antenna.player.chapterAt
 import com.antenna.sponsorblock.Segment
 import com.antenna.sponsorblock.SponsorCategory
 import org.schabi.newpipe.extractor.stream.Description
@@ -154,6 +160,8 @@ sealed interface PlayerUiState {
         val segmentsFailed: Boolean = false,
         /** How long the video is, as YouTube says; 0 for live streams. */
         val durationMs: Long = 0,
+        /** Its chapters, in order, as its creator marked them; none for most videos. */
+        val chapters: List<Chapter> = emptyList(),
         /** YouTube's "up next" recommendations for this video */
         val related: List<VideoItem>,
         /** "1.2M views · 3 days ago" */
@@ -223,6 +231,10 @@ internal fun PlayerSheet(
     var controlsVisible by remember { mutableStateOf(false) }
     /** Where ⚙ in the controls is (window coordinates) while its menu is open; null when it's closed. */
     var settingsMenu by remember { mutableStateOf<IntRect?>(null) }
+    /** Where the time pill is (window coordinates) while the chapters' list is open from it; null when it's closed. */
+    var chaptersMenu by remember { mutableStateOf<IntRect?>(null) }
+    /** What double-tapping the video did, while it shows over it. */
+    var seekTaps by remember { mutableStateOf<SeekTaps?>(null) }
     val showMini by remember { derivedStateOf { sheet.progress > 0f } }
     val showDetails by remember { derivedStateOf { sheet.progress < 1f } }
 
@@ -250,8 +262,14 @@ internal fun PlayerSheet(
     // Live streams play at their own pace: no speed for them.
     val canChangeSpeed = barDuration > 0
     val hasSettings = vm.qualities.isNotEmpty() || canChangeSpeed
-    // ⚙ moves, or goes, with the video: its menu closes.
-    LaunchedEffect(atTop, fullscreen, vm.currentUrl) { settingsMenu = null }
+    // ⚙ and the time pill move, or go, with the video: their menus close (and a double tap's
+    // seconds are done with).
+    LaunchedEffect(atTop, fullscreen, vm.currentUrl) {
+        settingsMenu = null
+        chaptersMenu = null
+        seekTaps = null
+    }
+    val chapters = ready?.chapters.orEmpty()
     val details = @Composable {
         Column(Modifier.padding(16.dp)) {
             when (state) {
@@ -352,7 +370,12 @@ internal fun PlayerSheet(
                                 setControllerVisibilityListener(
                                     PlayerView.ControllerVisibilityListener { controlsVisible = it == View.VISIBLE },
                                 )
-                                tag = SeekBarSegments(this)
+                                tag = PlayerViewExtras(
+                                    SeekBarSegments(this),
+                                    ControlsChapters(this).apply { onOpen = { pill -> chaptersMenu = pill.boundsInWindow() } },
+                                )
+                                // Double-tap the picture to seek, as on YouTube; a single tap still shows the controls.
+                                setOnTouchListener(DoubleTapSeek(this) { forward, ms -> seekTaps = SeekTaps(forward, ms, SystemClock.uptimeMillis()) })
                                 // ⚙ opens the app's menu (quality and speed), not Media3's (speed),
                                 // above the pill it's in and lined up with its end.
                                 settingsButton()?.setOnClickListener { button ->
@@ -361,7 +384,10 @@ internal fun PlayerSheet(
                             }
                         },
                         update = { view ->
-                            (view.tag as? SeekBarSegments)?.show(barSegments, barDuration)
+                            (view.tag as? PlayerViewExtras)?.let { extras ->
+                                extras.segments.show(barSegments, barDuration)
+                                extras.chapters.show(chapters)
+                            }
                             // Only the full-size player has controls; minimized, a tap opens it.
                             // None for a video that can't play: there's nothing to control.
                             val controls = atTop && unplayable == null
@@ -391,6 +417,19 @@ internal fun PlayerSheet(
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
+                    if (atTop) SeekFeedback(seekTaps, onDone = { seekTaps = null })
+                    chaptersMenu?.let { anchor ->
+                        ChaptersMenu(
+                            anchor = anchor,
+                            chapters = chapters,
+                            current = remember(anchor) { chapterAt(chapters, player.currentPosition) },
+                            onPick = { chapter ->
+                                vm.playFrom(chapter.startMs)
+                                chaptersMenu = null
+                            },
+                            onDismiss = { chaptersMenu = null },
+                        )
+                    }
                     settingsMenu?.let { anchor ->
                         SettingsMenu(
                             anchor = anchor,
@@ -406,7 +445,7 @@ internal fun PlayerSheet(
                     // How far into the video you are, while the controls (and their seek bar)
                     // are hidden: a thin line along its bottom, like YouTube's. Not in
                     // fullscreen, where nothing covers the picture.
-                    if (atTop && !fullscreen && !controlsVisible && settingsMenu == null && ready != null) {
+                    if (atTop && !fullscreen && !controlsVisible && settingsMenu == null && chaptersMenu == null && ready != null) {
                         ProgressLine(
                             player,
                             segments = barSegments,
@@ -601,6 +640,18 @@ private fun PlayerView.settingsButton(): View? = findViewById(androidx.media3.ui
 private fun PlayerView.fullscreenButtons(): List<View> =
     listOf(androidx.media3.ui.R.id.exo_fullscreen, androidx.media3.ui.R.id.exo_minimal_fullscreen).mapNotNull { findViewById(it) }
 
+/**
+ * Where the player's menus may go in this (root) view's window: inside Android's bars and the
+ * screen's cutout, while they show (in fullscreen they don't, and the whole window is theirs).
+ */
+internal fun View.menuArea(): IntRect {
+    val bars = rootWindowInsets?.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+    return if (bars == null) IntRect(0, 0, width, height) else IntRect(bars.left, bars.top, width - bars.right, height - bars.bottom)
+}
+
+/** What the app adds to the player's view, kept in its tag: SponsorBlock's segments and the chapters, on its seek bar. */
+private class PlayerViewExtras(val segments: SeekBarSegments, val chapters: ControlsChapters)
+
 /** Where a view is in its window, for a popup next to it. */
 private fun View.boundsInWindow(): IntRect {
     val at = IntArray(2).also(::getLocationInWindow)
@@ -613,20 +664,20 @@ private fun View.boundsInWindow(): IntRect {
  * white text reads over a bright picture), inside a light rim. Where there's no blur (battery
  * saver, a device that can't), nearly solid.
  */
-private val PlayerMenuShape = RoundedCornerShape(16.dp)
-private val PlayerMenuGlass = Color.Black.copy(alpha = 0.5f)
-private val PlayerMenuSolid = Color.Black.copy(alpha = 0.88f)
-private val PlayerMenuFrost = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.02f)))
-private val PlayerMenuRim = BorderStroke(
+internal val PlayerMenuShape = RoundedCornerShape(16.dp)
+internal val PlayerMenuGlass = Color.Black.copy(alpha = 0.5f)
+internal val PlayerMenuSolid = Color.Black.copy(alpha = 0.88f)
+internal val PlayerMenuFrost = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.02f)))
+internal val PlayerMenuRim = BorderStroke(
     1.dp,
     Brush.verticalGradient(0f to Color.White.copy(alpha = 0.3f), 0.4f to Color.White.copy(alpha = 0.12f), 1f to Color.White.copy(alpha = 0.12f)),
 )
 
 /** Less than the dialogs' 30 dp: the menu is small, and what's behind it moves. */
-private val PlayerMenuBlur = 24.dp
+internal val PlayerMenuBlur = 24.dp
 private val PlayerMenuWidth = 240.dp
-private val PlayerMenuText = Color.White
-private val PlayerMenuDetail = Color.White.copy(alpha = 0.7f)
+internal val PlayerMenuText = Color.White
+internal val PlayerMenuDetail = Color.White.copy(alpha = 0.7f)
 
 /** Its rows: smaller than Material's menu items (which are at least 48 dp tall), so it covers less of the video. */
 private val PlayerMenuRowHeight = 40.dp
@@ -680,7 +731,7 @@ private fun SettingsMenu(
     val density = LocalDensity.current
     val place = with(density) {
         val height = (PlayerMenuRowHeight * rows + 17.dp).roundToPx()
-        menuPlace(anchor, IntSize(host.width, host.height), height, PlayerMenuWidth.roundToPx(), 8.dp.roundToPx())
+        menuPlace(anchor, IntSize(host.width, host.height), height, PlayerMenuWidth.roundToPx(), 8.dp.roundToPx(), area = host.menuArea())
     }
     MenuWindow(place, PlayerMenuShape, PlayerMenuBlur, onDismiss) { blurred ->
         Surface(
@@ -739,18 +790,28 @@ private fun SettingsMenu(
 
 /**
  * Where the ⚙ menu goes in a [window] this big: [gap] above [anchor], growing upwards, with
- * its right edge at the anchor's ([width] wide, kept [gap] inside the window). Below the anchor
- * instead when it's [height] tall and that doesn't fit above, unless there's even less room
- * below. Either way it may be as tall as the room on its side, and scrolls when it's taller.
+ * its right edge at the anchor's ([width] wide), or its left edge ([alignLeft], the chapters,
+ * from the time pill at the left). Below the anchor instead when it's [height] tall and that
+ * doesn't fit above, unless there's even less room below. Either way it may be as tall as the
+ * room on its side, and scrolls when it's taller. It stays [gap] inside [area]: the window
+ * inside Android's bars ([menuArea]).
  *
  * LEFT, not START: [x] is from the window's left edge (where the anchor's bounds are
  * measured from) in either direction of text; START would measure it from the right.
  */
 @SuppressLint("RtlHardcoded")
-internal fun menuPlace(anchor: IntRect, window: IntSize, height: Int, width: Int, gap: Int): MenuPlace {
-    val x = (anchor.right - width).coerceAtMost(window.width - width - gap).coerceAtLeast(gap)
-    val above = (anchor.top - gap * 2).coerceAtLeast(0)
-    val below = (window.height - anchor.bottom - gap * 2).coerceAtLeast(0)
+internal fun menuPlace(
+    anchor: IntRect,
+    window: IntSize,
+    height: Int,
+    width: Int,
+    gap: Int,
+    alignLeft: Boolean = false,
+    area: IntRect = IntRect(IntOffset.Zero, window),
+): MenuPlace {
+    val x = (if (alignLeft) anchor.left else anchor.right - width).coerceAtMost(area.right - width - gap).coerceAtLeast(area.left + gap)
+    val above = (anchor.top - area.top - gap * 2).coerceAtLeast(0)
+    val below = (area.bottom - anchor.bottom - gap * 2).coerceAtLeast(0)
     return if (height <= above || above >= below) {
         MenuPlace(Gravity.BOTTOM or Gravity.LEFT, x, window.height - anchor.top + gap, above)
     } else {

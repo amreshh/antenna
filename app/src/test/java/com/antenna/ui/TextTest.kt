@@ -46,6 +46,13 @@ class TextTest {
     }
 
     @Test
+    fun `a double tap's seek says how far, as YouTube's does`() {
+        assertEquals("10 seconds", secondsLabel(10_000))
+        assertEquals("30 seconds", secondsLabel(30_000))
+        assertEquals("1 second", secondsLabel(1_000))
+    }
+
+    @Test
     fun `errors read as what went wrong`() {
         assertEquals(
             "YouTube is limiting requests from this network. Wait a while, or switch networks.",
