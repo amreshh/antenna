@@ -532,6 +532,12 @@ private fun AntennaLogo(onClick: () -> Unit) {
 internal const val TAG_SEARCH_ERROR = "search_error"
 
 /**
+ * The search's results, for the smoke test: For you's videos, under the search box until it
+ * searches, have channel avatars too.
+ */
+internal const val TAG_SEARCH_RESULTS = "search_results"
+
+/**
  * A search's results: videos (newest first), channels and playlists, loading more as they're
  * scrolled to the end; or why there are none.
  */
@@ -544,7 +550,7 @@ private fun SearchResults(
     modifier: Modifier,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    VideoGrid(modifier) {
+    VideoGrid(modifier.testTag(TAG_SEARCH_RESULTS)) {
         val error = state.error
         if (error != null && state.items.isEmpty()) {
             fullWidthItem(key = "error") {
