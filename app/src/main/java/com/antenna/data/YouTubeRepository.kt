@@ -18,14 +18,25 @@ import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
 import org.schabi.newpipe.extractor.localization.ContentCountry
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.ContentAvailability
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 
+/**
+ * What YouTube's lists have: a video ([VideoItem]), a channel ([ChannelItem]) or a playlist
+ * ([PlaylistItem]). Search results can be any of them; a channel's tabs have videos or playlists.
+ */
+sealed interface YouTubeItem {
+    /** Where it is on YouTube: what tells it apart in a list. */
+    val url: String
+}
+
 data class VideoItem(
-    val url: String,
+    override val url: String,
     val title: String,
     val uploader: String,
     val durationSeconds: Long,
@@ -52,35 +63,90 @@ data class VideoItem(
      * history's Up next lists, say): by the time those are shown, the stream may have ended.
      */
     val isLive: Boolean = false,
-) {
+) : YouTubeItem {
     /**
-     * A YouTube Short. The Subscriptions feed (channels' RSS) links them as
-     * youtube.com/shorts/…, and other videos as /watch?v=…; other lists don't tell them apart.
+     * A YouTube Short. The Subscriptions feed (channels' RSS) and a channel's Shorts tab link
+     * them as youtube.com/shorts/…, and other videos as /watch?v=…; other lists don't tell them apart.
      */
     val isShort: Boolean get() = "/shorts/" in url
 }
 
-data class SearchPage(val items: List<VideoItem>, val nextPage: Page?)
+/**
+ * A channel in search results: who it is, how many people subscribe ([subscriberCount], -1
+ * when it hides that or the result doesn't say) and the start of its [description].
+ */
+data class ChannelItem(val channel: Channel, val subscriberCount: Long, val description: String) : YouTubeItem {
+    override val url: String get() = channel.url
+}
 
-/** A channel's page: who it is and its newest videos (more with [YouTubeRepository.channelMore]). */
+/**
+ * A playlist, as lists show it: its name, who made it ([uploaderUrl]: their channel, when
+ * known), how many videos it has ([videoCount], -1 when the list doesn't say) and its thumbnail.
+ */
+data class PlaylistItem(
+    override val url: String,
+    val name: String,
+    val uploader: String,
+    val uploaderUrl: String? = null,
+    val videoCount: Long = -1,
+    val thumbnailUrl: String? = null,
+) : YouTubeItem
+
+/** A page of search results: videos, channels and playlists, in YouTube's order. */
+data class SearchPage(val items: List<YouTubeItem>, val nextPage: Page?)
+
+/**
+ * What a channel's page says about it under its name: how many people subscribe
+ * ([subscriberCount], -1 when the channel hides it) and its [description], as the channel wrote
+ * it (empty when it has none).
+ */
+data class ChannelAbout(val subscriberCount: Long, val description: String)
+
+/**
+ * The tabs of a channel's page that are shown here, as YouTube names them: its videos, its
+ * Shorts, its live streams (on now, coming up and past) and its playlists.
+ */
+enum class ChannelTab(internal val filter: String) {
+    Videos(ChannelTabs.VIDEOS),
+    Shorts(ChannelTabs.SHORTS),
+    Live(ChannelTabs.LIVESTREAMS),
+    Playlists(ChannelTabs.PLAYLISTS),
+}
+
+/** A channel's page: who it is, the tabs it has, and its newest videos (more with [YouTubeRepository.channelTab]). */
 data class ChannelPage(
     val channel: Channel,
-    /** -1 when the channel hides it */
-    val subscriberCount: Long,
+    val about: ChannelAbout,
+    /** Its tabs, those shown here, in YouTube's order, with what fetches each. */
+    val tabs: Map<ChannelTab, ListLinkHandler>,
     val videos: List<VideoItem>,
-    /** The channel's Videos tab, to fetch more from; null if it has none. */
-    val videosTab: ListLinkHandler?,
+    /** The Videos tab's next page; null at its end, or with no Videos tab. */
     val nextPage: Page?,
-)
+) {
+    /** The channel's Videos tab, to fetch more from; null if it has none. */
+    val videosTab: ListLinkHandler? get() = tabs[ChannelTab.Videos]
+}
+
+/** A page of one of a channel's tabs: its videos, Shorts or streams, or its playlists; and the page after it (null at the end). */
+class TabPage(val items: List<YouTubeItem>, val next: Page?)
+
+/**
+ * A playlist's page: the playlist as it says (its name, who made it, how many videos), its
+ * [description] (empty when it has none) and its first videos, in its order; more with
+ * [YouTubeRepository.playlistMore] from [nextPage].
+ */
+data class PlaylistPage(val playlist: PlaylistItem, val description: String, val videos: List<VideoItem>, val nextPage: Page?)
 
 /** Thin wrapper around NewPipeExtractor. Everything here does network I/O. */
 object YouTubeRepository {
 
     private val youtube get() = ServiceList.YouTube
-    private val videosOnly = listOf(YoutubeSearchQueryHandlerFactory.VIDEOS)
+
+    /** YouTube's results for everything a search can find: videos, channels and playlists. */
+    private val everything = listOf(YoutubeSearchQueryHandlerFactory.ALL)
 
     suspend fun search(query: String): SearchPage = withContext(Dispatchers.IO) {
-        val extractor = youtube.getSearchExtractor(query, videosOnly, "")
+        val extractor = youtube.getSearchExtractor(query, everything, "")
         extractor.fetchPage()
         extractor.initialPage.toSearchPage()
     }
@@ -91,9 +157,15 @@ object YouTubeRepository {
     }
 
     suspend fun searchMore(query: String, page: Page): SearchPage = withContext(Dispatchers.IO) {
-        youtube.getSearchExtractor(query, videosOnly, "").getPage(page).toSearchPage()
+        youtube.getSearchExtractor(query, everything, "").getPage(page).toSearchPage()
     }
 
+    /**
+     * A channel's page, in one request: NewPipe reads who the channel is (its name, picture,
+     * subscriber count and description) from its Videos tab, which it fetches for that, and
+     * keeps the tab's first page, so getting those videos takes no request of its own. Its
+     * other tabs are fetched as they're shown ([channelTab]).
+     */
     suspend fun channel(url: String): ChannelPage = withContext(Dispatchers.IO) {
         val info = ChannelInfo.getInfo(youtube, url)
         val channel = Channel(
@@ -101,16 +173,70 @@ object YouTubeRepository {
             name = info.name,
             avatarUrl = info.avatars.pick(CHANNEL_AVATAR_HEIGHT),
         )
-        val tab = info.tabs.firstOrNull { ChannelTabs.VIDEOS in it.contentFilters }
-            ?: return@withContext ChannelPage(channel, info.subscriberCount, emptyList(), null, null)
+        val about = ChannelAbout(info.subscriberCount, info.description.orEmpty().trim())
+        val tabs = LinkedHashMap<ChannelTab, ListLinkHandler>()
+        info.tabs.forEach { handler ->
+            ChannelTab.entries.firstOrNull { it.filter in handler.contentFilters }?.let { tabs.putIfAbsent(it, handler) }
+        }
+        val tab = tabs[ChannelTab.Videos] ?: return@withContext ChannelPage(channel, about, tabs, emptyList(), null)
         val videos = ChannelTabInfo.getInfo(youtube, tab)
         ChannelPage(
             channel = channel,
-            subscriberCount = info.subscriberCount,
+            about = about,
+            tabs = tabs,
             videos = videos.relatedItems.toChannelVideos(channel),
-            videosTab = tab,
             nextPage = if (videos.hasNextPage()) videos.nextPage else null,
         )
+    }
+
+    /**
+     * A page of one of [channel]'s tabs ([tab], fetched with [handler] from its [ChannelPage]):
+     * the first, or the one at [page]. Shorts come with Shorts links, as the feed has them.
+     */
+    suspend fun channelTab(channel: Channel, tab: ChannelTab, handler: ListLinkHandler, page: Page? = null): TabPage =
+        withContext(Dispatchers.IO) {
+            val (items, next) = if (page == null) {
+                val info = ChannelTabInfo.getInfo(youtube, handler)
+                info.relatedItems to (if (info.hasNextPage()) info.nextPage else null)
+            } else {
+                val more = ChannelTabInfo.getMoreItems(youtube, handler, page)
+                more.items to (if (more.hasNextPage()) more.nextPage else null)
+            }
+            val found = items.mapNotNull { item ->
+                when (item) {
+                    is StreamInfoItem -> item.toVideoItem(fallbackUploader = channel.name)
+                        .copy(channelUrl = channel.url, channelAvatarUrl = channel.avatarUrl)
+                        .let { if (tab == ChannelTab.Shorts) it.asShort() else it }
+                    is PlaylistInfoItem -> item.toPlaylistItem(owner = channel)
+                    else -> null
+                }
+            }
+            TabPage(found.distinctBy { it.url }, next)
+        }
+
+    /** A playlist's page: what it says about itself, and its first videos. */
+    suspend fun playlist(url: String): PlaylistPage = withContext(Dispatchers.IO) {
+        val info = PlaylistInfo.getInfo(youtube, url)
+        val playlist = PlaylistItem(
+            url = info.url,
+            name = info.name,
+            uploader = info.uploaderName.orEmpty(),
+            uploaderUrl = info.uploaderUrl?.takeIf { it.isNotBlank() }?.let(::normalizeChannelUrl),
+            videoCount = info.streamCount,
+            thumbnailUrl = info.thumbnails.pick(THUMBNAIL_HEIGHT),
+        )
+        PlaylistPage(
+            playlist = playlist,
+            description = info.description?.content.orEmpty().trim(),
+            videos = info.relatedItems.map { it.toVideoItem() }.distinctBy { it.url },
+            nextPage = if (info.hasNextPage()) info.nextPage else null,
+        )
+    }
+
+    /** The playlist at [url]'s next videos, from [page], and the page after them (null at the end). */
+    suspend fun playlistMore(url: String, page: Page): Pair<List<VideoItem>, Page?> = withContext(Dispatchers.IO) {
+        val more = PlaylistInfo.getMoreItems(youtube, url, page)
+        more.items.map { it.toVideoItem() }.distinctBy { it.url } to (if (more.hasNextPage()) more.nextPage else null)
     }
 
     /**
@@ -169,12 +295,6 @@ object YouTubeRepository {
      */
     private val POPULAR_LISTS = listOf("trending_gaming", "trending_podcasts_episodes", "live")
 
-    /** The next page of a channel's videos, and the page after it (null at the end). */
-    suspend fun channelMore(channel: Channel, videosTab: ListLinkHandler, page: Page): Pair<List<VideoItem>, Page?> =
-        withContext(Dispatchers.IO) {
-            val more = ChannelTabInfo.getMoreItems(youtube, videosTab, page)
-            more.items.toChannelVideos(channel) to (if (more.hasNextPage()) more.nextPage else null)
-        }
 
     /** Videos on a channel's page often leave out who uploaded them: it's the channel. */
     private fun List<InfoItem>.toChannelVideos(channel: Channel): List<VideoItem> =
@@ -220,12 +340,43 @@ object YouTubeRepository {
     private const val INFO_KEEP_MS = 30 * 60 * 1000L
 
     private fun InfoItemsPage<InfoItem>.toSearchPage(): SearchPage {
-        val videos = items.filterIsInstance<StreamInfoItem>()
-            .map { it.toVideoItem() }
-            .distinctBy { it.url }
-        return SearchPage(videos, if (hasNextPage()) nextPage else null)
+        val found = items.mapNotNull { item ->
+            when (item) {
+                is StreamInfoItem -> item.toVideoItem()
+                is ChannelInfoItem -> item.toChannelItem()
+                is PlaylistInfoItem -> item.toPlaylistItem()
+                else -> null
+            }
+        }
+        return SearchPage(found.distinctBy { it.url }, if (hasNextPage()) nextPage else null)
     }
 }
+
+/** A channel in search results. */
+private fun ChannelInfoItem.toChannelItem(): ChannelItem = ChannelItem(
+    channel = Channel(url = normalizeChannelUrl(url) ?: url, name = name, avatarUrl = thumbnails.pick(CHANNEL_AVATAR_HEIGHT)),
+    subscriberCount = subscriberCount,
+    description = description.orEmpty().trim(),
+)
+
+/**
+ * A playlist in a list; [owner] is the channel whose tab it's on, which those lists often
+ * leave out. Not YouTube's mixes: lists it makes up as they play, which never end.
+ */
+private fun PlaylistInfoItem.toPlaylistItem(owner: Channel? = null): PlaylistItem? {
+    if (playlistType != null && playlistType != PlaylistInfo.PlaylistType.NORMAL) return null
+    return PlaylistItem(
+        url = url,
+        name = name,
+        uploader = uploaderName?.takeIf { it.isNotBlank() } ?: owner?.name.orEmpty(),
+        uploaderUrl = uploaderUrl?.takeIf { it.isNotBlank() }?.let(::normalizeChannelUrl) ?: owner?.url,
+        videoCount = streamCount,
+        thumbnailUrl = thumbnails.pick(THUMBNAIL_HEIGHT),
+    )
+}
+
+/** The video as a Short: with its Shorts link, which the app tells Shorts by ([VideoItem.isShort]). */
+private fun VideoItem.asShort(): VideoItem = videoIdOf(url)?.let { copy(url = "https://www.youtube.com/shorts/$it") } ?: this
 
 /** A video's details and stream links ([info]), and YouTube's "Made with AI" label if it has one. */
 class VideoDetails(val info: StreamInfo, val aiLabel: AiLabel?)

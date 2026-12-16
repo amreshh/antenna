@@ -47,7 +47,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -77,6 +76,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.antenna.R
 import com.antenna.data.Channel
 import com.antenna.data.OpenSource
+import com.antenna.data.PlaylistItem
 import com.antenna.data.Prefs
 import com.antenna.data.VideoItem
 import com.antenna.data.WatchHistoryStore
@@ -149,10 +149,10 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalMiniPlayerDock provides dock) {
                     // Test tags are resource ids for UI Automator (the smoke test).
                     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
-                        // The channel page shown in place of a tab, with the tabs still along the
-                        // bottom (opened from search, the feed or the player); here so the player
-                        // can open one too.
-                        var channel by rememberSaveable(stateSaver = ChannelSaver) { mutableStateOf<Channel?>(null) }
+                        // The channel's and playlists' pages shown in place of a tab, with the tabs
+                        // still along the bottom (opened from search, the feed, a channel's page or
+                        // the player), the last opened on top; here so the player can open one too.
+                        var places by rememberSaveable(stateSaver = PlacesSaver) { mutableStateOf(emptyList<Place>()) }
                         // Under the full-size player, a keyboard's Tab and arrows don't go to the
                         // tabs and lists it covers (Enter would act on them unseen), and what had
                         // the focus there lets go of it.
@@ -166,14 +166,14 @@ class MainActivity : ComponentActivity() {
                                 .onFocusChanged { focusUnder = it.hasFocus }
                                 .focusGroup(),
                         ) {
-                            MainScreen(onOpenVideo = player::open, channel = channel, onChannelChange = { channel = it })
+                            MainScreen(onOpenVideo = player::open, places = places, onPlacesChange = { places = it })
                         }
                         if (open) {
                             PlayerSheet(
                                 vm = player,
                                 onOpenChannel = {
                                     player.minimize()
-                                    channel = it
+                                    places = places.open(Place.OfChannel(it))
                                 },
                                 fullscreen = fullscreen,
                                 showFullscreenButton = !fullscreen || canLeaveFullscreen,
@@ -247,53 +247,62 @@ internal enum class Tab(val label: String) {
 }
 private enum class Overlay { Settings, Channels }
 
-/** Remembers an opened channel across rotation and process death. */
-internal val ChannelSaver = listSaver<Channel?, String?>(
-    save = { c -> if (c == null) emptyList() else listOf(c.url, c.name, c.avatarUrl) },
-    restore = { l -> if (l.size == 3) Channel(l[0]!!, l[1]!!, l[2]) else null },
-)
-
 /**
  * The tabs, in frosted glass: each scrolls under the bar at the top, with the search box in
  * its middle, and under the dock of tabs floating at the bottom (GlassScaffold). A search's
- * results and a channel's page show in place of the tab.
+ * results, and channels' and playlists' pages ([places], the last opened on top), show in
+ * place of the tab.
  */
 @Composable
-fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, channel: Channel?, onChannelChange: (Channel?) -> Unit) {
+internal fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, places: List<Place>, onPlacesChange: (List<Place>) -> Unit) {
     /** Opens a video, noting where from (the watch log's "Where you open videos"). */
     fun openFrom(source: OpenSource): OpenVideo = { video -> onOpenVideo(video, source) }
     var tab by rememberSaveable { mutableStateOf(Tab.ForYou) }
     var overlay by rememberSaveable { mutableStateOf<Overlay?>(null) }
     /** A search's results: shown in place of the current tab. */
     var searching by rememberSaveable { mutableStateOf(false) }
-    /** The channel's page the search was made on, to go back to when its results close. */
-    var searchedFrom by rememberSaveable(stateSaver = ChannelSaver) { mutableStateOf<Channel?>(null) }
+    /** The pages the search was made on, to go back to when its results close. */
+    var searchedFrom by rememberSaveable(stateSaver = PlacesSaver) { mutableStateOf(emptyList<Place>()) }
     val search = viewModel<SearchViewModel>()
     /** Where the search box is, for the suggestions under it. */
     val searchBox = remember { SearchAnchor() }
+    // Keeps each tab's saved state (how far down its list is scrolled) while another tab or
+    // screen replaces it, so Back from a channel returns to the same spot in the results; and
+    // each page's in the pile, so Back from a playlist returns to the same spot on its channel's.
+    val tabsState = rememberSaveableStateHolder()
+    /** What a page in the pile keeps, by where it is in the pile and what it is. */
+    fun placeKey(at: Int, place: Place) = "place:$at:${place.key}"
+
+    /** Opens a channel's page or a playlist's, over what's shown. */
+    fun open(place: Place) = onPlacesChange(places.open(place))
+    val openChannel = { channel: Channel -> open(Place.OfChannel(channel)) }
+    val openPlaylist = { playlist: PlaylistItem -> open(Place.OfPlaylist(playlist)) }
+
+    /** Closes the pages shown, for a tab: they start from the top when they're opened again. */
+    fun closePlaces() {
+        places.forEachIndexed { at, place -> tabsState.removeState(placeKey(at, place)) }
+        onPlacesChange(emptyList())
+    }
 
     /**
-     * Leaves the results: back to the channel's page the search was made on, if it was, or else
-     * the tab, with the search box empty again.
+     * Leaves the results: back to the page the search was made on, if it was, or else the tab,
+     * with the search box empty again.
      */
     fun closeSearch() {
         searching = false
         search.clear()
-        searchedFrom?.let(onChannelChange)
-        searchedFrom = null
+        if (searchedFrom.isNotEmpty()) onPlacesChange(searchedFrom)
+        searchedFrom = emptyList()
     }
 
-    /** A search was made: its results show, over the channel's page it was made on (closing them goes back there). */
+    /** A search was made: its results show, over the page it was made on (closing them goes back there). */
     fun showResults() {
-        channel?.let { c ->
-            searchedFrom = c
-            onChannelChange(null)
+        if (places.isNotEmpty()) {
+            searchedFrom = places
+            onPlacesChange(emptyList())
         }
         searching = true
     }
-    // Keeps each tab's saved state (how far down its list is scrolled) while another tab or
-    // screen replaces it, so Back from a channel returns to the same spot in the results.
-    val tabsState = rememberSaveableStateHolder()
     var confirmClearHistory by remember { mutableStateOf(false) }
     /** How many watched videos Remove watched would take off Watch later, while it asks; 0 otherwise. */
     var confirmRemoveWatched by remember { mutableIntStateOf(0) }
@@ -334,28 +343,48 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, channel: Channel?, 
             selected = tab.takeUnless { searching },
             onSelect = { t ->
                 // The tab that's showing, tapped again: its list back to the top.
-                if (t == tab && !searching && channel == null) scrollToTop.tryEmit(Unit)
-                onChannelChange(null)
+                if (t == tab && !searching && places.isEmpty()) scrollToTop.tryEmit(Unit)
+                closePlaces()
                 tab = t
                 if (searching) {
                     searching = false
                     search.clear()
                 }
-                searchedFrom = null
+                searchedFrom = emptyList()
             },
         )
     }
-    // A channel's page, shown in place of the tab (or the search results) it was opened from.
-    channel?.let { c ->
-        BackHandler { onChannelChange(null) }
-        ChannelScreen(
-            viewModel<ChannelViewModel>(), c,
-            onBack = { onChannelChange(null) },
-            onOpenVideo = openFrom(OpenSource.Channel),
-            search = searchField,
-            suggestions = suggestions,
-            bottomBar = bottomBar,
-        )
+    // A channel's page or a playlist's, shown in place of the tab (or the search results, or
+    // the page) it was opened from; Back goes back there.
+    places.lastOrNull()?.let { place ->
+        val key = placeKey(places.lastIndex, place)
+        val back = {
+            tabsState.removeState(key) // opened again, it starts from the top
+            onPlacesChange(places.dropLast(1))
+        }
+        BackHandler(onBack = back)
+        tabsState.SaveableStateProvider(key) {
+            when (place) {
+                is Place.OfChannel -> ChannelScreen(
+                    viewModel<ChannelViewModel>(), place.channel,
+                    onBack = back,
+                    onOpenVideo = openFrom(OpenSource.Channel),
+                    onOpenPlaylist = openPlaylist,
+                    search = searchField,
+                    suggestions = suggestions,
+                    bottomBar = bottomBar,
+                )
+                is Place.OfPlaylist -> PlaylistScreen(
+                    viewModel<PlaylistViewModel>(), place.playlist,
+                    onBack = back,
+                    onOpenVideo = openFrom(OpenSource.Playlist),
+                    onOpenChannel = openChannel,
+                    search = searchField,
+                    suggestions = suggestions,
+                    bottomBar = bottomBar,
+                )
+            }
+        }
         return
     }
     BackHandler(enabled = searching) { closeSearch() }
@@ -441,21 +470,21 @@ fun MainScreen(onOpenVideo: (VideoItem, OpenSource) -> Unit, channel: Channel?, 
         CompositionLocalProvider(LocalScrollToTop provides scrollToTop) {
             tabsState.SaveableStateProvider(if (searching) "search" else tab.name) {
                 if (searching) {
-                    SearchResults(search, openFrom(OpenSource.Search), onOpenChannel = onChannelChange, modifier)
+                    SearchResults(search, openFrom(OpenSource.Search), onOpenChannel = openChannel, onOpenPlaylist = openPlaylist, modifier)
                     return@SaveableStateProvider
                 }
                 when (tab) {
-                    Tab.ForYou -> ForYouTab(viewModel<ForYouViewModel>(), openFrom(OpenSource.ForYou), onChannelChange, modifier)
+                    Tab.ForYou -> ForYouTab(viewModel<ForYouViewModel>(), openFrom(OpenSource.ForYou), openChannel, modifier)
                     Tab.Subscriptions -> FeedTab(
                         vm = viewModel<FeedViewModel>(),
                         onOpenVideo = openFrom(OpenSource.Subscriptions),
-                        onOpenChannel = onChannelChange,
+                        onOpenChannel = openChannel,
                         onManage = { overlay = Overlay.Channels },
                         modifier = modifier,
                     )
                     Tab.WatchLater -> WatchLaterTab(openFrom(OpenSource.WatchLater), modifier)
-                    Tab.History -> HistoryTab(openFrom(OpenSource.History), onChannelChange, modifier)
-                    Tab.Analytics -> AnalyticsTab(onOpenChannel = onChannelChange, modifier = modifier)
+                    Tab.History -> HistoryTab(openFrom(OpenSource.History), openChannel, modifier)
+                    Tab.Analytics -> AnalyticsTab(onOpenChannel = openChannel, modifier = modifier)
                 }
             }
         }
@@ -502,12 +531,16 @@ private fun AntennaLogo(onClick: () -> Unit) {
 /** The search's error message, for the smoke test (it tells YouTube's limits from bugs). */
 internal const val TAG_SEARCH_ERROR = "search_error"
 
-/** A search's results, newest first, loading more as they're scrolled to the end; or why there are none. */
+/**
+ * A search's results: videos (newest first), channels and playlists, loading more as they're
+ * scrolled to the end; or why there are none.
+ */
 @Composable
 private fun SearchResults(
     vm: SearchViewModel,
     onOpenVideo: OpenVideo,
     onOpenChannel: (Channel) -> Unit,
+    onOpenPlaylist: (PlaylistItem) -> Unit,
     modifier: Modifier,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -522,7 +555,7 @@ private fun SearchResults(
                 )
             }
         }
-        videoItems(state.items, onClick = onOpenVideo, onChannelClick = onOpenChannel)
+        resultItems(state.items, onOpenVideo, onOpenChannel, onOpenPlaylist)
         if (state.items.isEmpty()) {
             if (state.loading) {
                 fullWidthItem {

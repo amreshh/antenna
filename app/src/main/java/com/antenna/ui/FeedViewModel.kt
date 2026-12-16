@@ -3,6 +3,7 @@ package com.antenna.ui
 import androidx.core.content.edit
 import android.content.Context
 import android.util.Log
+import com.antenna.data.ChannelAbout
 import com.antenna.data.VideosPage
 import com.antenna.data.lengths
 import com.antenna.data.videoIdOf
@@ -62,6 +63,11 @@ data class ChannelVideos(
     val loading: Boolean = false,
     /** Why the last page didn't load. */
     val error: String? = null,
+    /**
+     * The channel's subscriber count and description, for the header above its videos: they
+     * come with the first page, as it was the last time that loaded.
+     */
+    val about: ChannelAbout? = null,
 ) {
     /** There's more of the tab to load: its first page, or the one after. */
     val hasMore: Boolean get() = !loaded || next != null
@@ -73,8 +79,8 @@ data class ChannelVideos(
      * loading.
      */
     fun plus(page: VideosPage, first: Boolean): ChannelVideos = when {
-        !loaded -> copy(videos = page.videos, next = page.next, loaded = true)
-        first -> copy(videos = (page.videos + videos).distinctBy { it.url })
+        !loaded -> copy(videos = page.videos, next = page.next, loaded = true, about = page.about ?: about)
+        first -> copy(videos = (page.videos + videos).distinctBy { it.url }, about = page.about ?: about)
         else -> {
             val more = (videos + page.videos).distinctBy { it.url }
             copy(videos = more, next = page.next.takeIf { more.size > videos.size })
@@ -182,6 +188,17 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         val id = videoIdOf(video.url) ?: return
         if (id in lengthsLookedFor || _channelVideos.value[channel]?.loading == true) return
         loadVideos(channel, page = null, gated = true)
+    }
+
+    /**
+     * The channel at [channelUrl] is picked: the header above its videos shows its subscriber
+     * count and description, which come with the first page of its Videos tab. Loads that page,
+     * unless it's loaded or loading already (for the lengths of the channel's videos, say): once
+     * for the channel while the app runs, and again after it failed.
+     */
+    fun channelPicked(channelUrl: String) {
+        val was = _channelVideos.value[channelUrl] ?: ChannelVideos()
+        if (!was.loaded && !was.loading) loadVideos(channelUrl, page = null)
     }
 
     /**

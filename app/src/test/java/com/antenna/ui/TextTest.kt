@@ -38,6 +38,19 @@ class TextTest {
     }
 
     @Test
+    fun `a count goes alone beside an icon`() {
+        // A channel's subscribers, beside the people icon (👥 285K).
+        assertEquals("0", compactCount(0))
+        assertEquals("1", compactCount(1))
+        assertEquals("999", compactCount(999))
+        assertEquals("1K", compactCount(1_000))
+        assertEquals("1.2K", compactCount(1_234))
+        assertEquals("285K", compactCount(285_400))
+        assertEquals("4.6M", compactCount(4_600_000))
+        assertEquals("1.8B", compactCount(1_800_000_000))
+    }
+
+    @Test
     fun `playback speeds read like YouTube's`() {
         assertEquals("Normal", speedLabel(1f))
         assertEquals("0.25×", speedLabel(0.25f))

@@ -5,6 +5,7 @@ import com.antenna.data.ChannelTopics.topicOf
 import com.antenna.data.TestData.video
 import com.antenna.data.TestData.watched
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Guessing a channel's topic for the Subscriptions tab's "Categories" order. */
@@ -71,5 +72,49 @@ class ChannelTopicsTest {
             mapOf(tech.url to "Science & Technology", music.url to "Music", quiet.url to OTHER),
             ChannelTopics.of(listOf(tech, music, quiet), feed, history),
         )
+    }
+
+    private fun channel(name: String) = Channel(TestData.channelUrl(name.lowercase()), name)
+
+    @Test
+    fun `the categories you watch the most come first, and in each the channels you watch the most`() {
+        val gamer = channel("Gamer")
+        val speedrun = channel("Speedrun")
+        val arcade = channel("Arcade")
+        val tech = channel("Tech")
+        val misc = channel("Misc")
+        val topics = mapOf(gamer.url to "Gaming", speedrun.url to "Gaming", arcade.url to "Gaming", tech.url to "Science & Technology")
+        // Gaming has more channels, but Tech has more of your time than all of them; Misc has
+        // the most, but Other is what's left over, so it's last.
+        val time = mapOf(tech.url to 90_000L, speedrun.url to 20_000L, arcade.url to 30_000L, misc.url to 500_000L)
+        val groups = ChannelTopics.groups(listOf(gamer, speedrun, arcade, tech, misc), topics, time)
+        assertEquals(listOf("Science & Technology", "Gaming", OTHER), groups.map { it.first })
+        assertEquals(listOf(arcade, speedrun, gamer), groups[1].second)
+    }
+
+    @Test
+    fun `categories you haven't watched go by size, then A to Z, and their channels A to Z`() {
+        val zed = channel("zed")
+        val alpha = channel("Alpha")
+        val mid = channel("mid")
+        val solo = channel("Solo")
+        val lone = channel("Lone")
+        val topics = mapOf(zed.url to "Music", alpha.url to "Music", mid.url to "Music", solo.url to "Sports", lone.url to "Comedy")
+        val groups = ChannelTopics.groups(listOf(zed, alpha, mid, solo, lone), topics, emptyMap())
+        assertEquals(listOf("Music", "Comedy", "Sports"), groups.map { it.first })
+        assertEquals(listOf(alpha, mid, zed), groups[0].second)
+    }
+
+    @Test
+    fun `a category you put a channel in takes the place of the guess`() {
+        val guessed = mapOf("cars" to "Autos & Vehicles", "games" to "Gaming")
+        val chosen = mapOf("cars" to "Science & Technology", "unsubscribed" to "Music")
+        assertEquals(mapOf("cars" to "Science & Technology", "games" to "Gaming"), ChannelTopics.withChosen(guessed, chosen))
+    }
+
+    @Test
+    fun `a channel can be moved to any topic it could be guessed to be, listed A to Z`() {
+        assertTrue(ChannelTopics.CATEGORIES.containsAll(ChannelTopics.guessable))
+        assertEquals(ChannelTopics.CATEGORIES.sorted(), ChannelTopics.CATEGORIES)
     }
 }

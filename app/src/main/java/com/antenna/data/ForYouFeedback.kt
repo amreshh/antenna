@@ -224,6 +224,12 @@ class ShownInForYou private constructor(context: Context) {
     /** On how many days each video was shown, of the last [SHOWN_DAYS]. */
     fun counts(): Map<String, Int> = days.value.shownCounts(today())
 
+    /** What it has, as its file has it, changes not yet saved included: for a backup. */
+    suspend fun saved(): String {
+        awaitLoaded()
+        return shownToJson(days.value)
+    }
+
     /** Takes [videoId] out (it was removed from the history). */
     fun forget(videoId: String) {
         io.launch {

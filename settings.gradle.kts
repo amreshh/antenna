@@ -23,3 +23,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "Antenna"
 include(":app")
+// Generates the app's Baseline Profile (baselineprofile/build.gradle.kts says how).
+include(":baselineprofile")

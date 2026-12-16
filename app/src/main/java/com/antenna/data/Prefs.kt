@@ -40,6 +40,16 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_HIDE_WATCHED, false)
         set(value) = sp.edit { putBoolean(KEY_HIDE_WATCHED, value) }
 
+    /** How the Subscriptions tab's channels were last ordered (New activity, A–Z, Categories), by name; null at first. */
+    var channelSort: String?
+        get() = sp.getString(KEY_CHANNEL_SORT, null)
+        set(value) = sp.edit { putString(KEY_CHANNEL_SORT, value) }
+
+    /** The categories folded away in the Subscriptions tab's Categories order. */
+    var foldedCategories: Set<String>
+        get() = sp.getStringSet(KEY_FOLDED_CATEGORIES, null)?.toSet().orEmpty()
+        set(value) = sp.edit { putStringSet(KEY_FOLDED_CATEGORIES, value) }
+
     /** The part of the Analytics tab shown last (Habits, Content, Discovery), by name; null at first. */
     var analyticsSection: String?
         get() = sp.getString(KEY_ANALYTICS_SECTION, null)
@@ -66,6 +76,8 @@ class Prefs(context: Context) {
         private const val KEY_MAX_HEIGHT_METERED = "max_height_metered"
         private const val KEY_HIDE_WATCHED = "hide_watched"
         private const val KEY_ANALYTICS_SECTION = "analytics_section"
+        private const val KEY_CHANNEL_SORT = "channel_sort"
+        private const val KEY_FOLDED_CATEGORIES = "folded_categories"
         private const val KEY_OLD_PREFETCH = "prefetch"
         private const val KEY_CATEGORIES = "sb_categories"
         private const val KEY_MAX_HEIGHT = "max_height"

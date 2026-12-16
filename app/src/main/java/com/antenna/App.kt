@@ -10,6 +10,7 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import com.antenna.data.Backup
 import com.antenna.data.Prefs
 import com.antenna.data.SubscriptionStore
 import com.antenna.data.WatchHistoryStore
@@ -32,6 +33,8 @@ class App : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        // A backup being restored (Settings): in place before anything reads what it replaces.
+        Backup.applyStaged(this)
         http = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)

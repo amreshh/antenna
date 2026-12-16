@@ -107,8 +107,7 @@ internal fun ScrollsToTop(state: LazyGridState) {
  * held upright; the same on a phone as on a tablet, held either way.
  */
 @Composable
-internal fun VideoGrid(modifier: Modifier = Modifier, content: LazyGridScope.() -> Unit) {
-    val state = rememberLazyGridState()
+internal fun VideoGrid(modifier: Modifier = Modifier, state: LazyGridState = rememberLazyGridState(), content: LazyGridScope.() -> Unit) {
     ScrollsToTop(state)
     CoversTopBar(state)
     LazyVerticalGrid(
@@ -404,8 +403,7 @@ private fun WatchProgress(entry: WatchEntry?, modifier: Modifier) {
 
 /** Shorts: a grid of tall cards, three across on most phones and more on bigger screens. */
 @Composable
-internal fun ShortsGrid(modifier: Modifier = Modifier, content: LazyGridScope.() -> Unit) {
-    val state = rememberLazyGridState()
+internal fun ShortsGrid(modifier: Modifier = Modifier, state: LazyGridState = rememberLazyGridState(), content: LazyGridScope.() -> Unit) {
     ScrollsToTop(state)
     CoversTopBar(state)
     LazyVerticalGrid(

@@ -86,9 +86,12 @@ data class WatchStats(
     val withAge: Int,
     /** Half the videos were newer than this when you first watched them. */
     val medianAgeMs: Long?,
-    /** YouTube's categories, all of them, by watch time; only videos watched since categories are recorded. */
+    /**
+     * YouTube's categories, all of them, by watch time; only videos watched since categories are
+     * recorded, and those from a channel you've put in a category, which count in that one.
+     */
     val categories: List<CategoryTime>,
-    /** How many videos have a category (the rest were watched before it was recorded). */
+    /** How many videos have a category (the rest were watched before it was recorded, from channels left to the guess). */
     val withCategory: Int,
     /** What SponsorBlock skipped, by kind, most first; only in videos watched since skips are recorded. */
     val skips: List<SkipTime>,
@@ -221,6 +224,11 @@ class Analytics internal constructor(
     fun picked(kind: Kind): StatsFilter? = filters.firstOrNull { it.kind == kind }
 }
 
+/**
+ * The Analytics tab's numbers ([Analytics]). [categories] are the ones you've put channels in
+ * yourself (by url; [ChannelCategories]): all of such a channel's videos count in it, whatever
+ * YouTube's category for each.
+ */
 fun analytics(
     history: Collection<WatchEntry>,
     filters: List<StatsFilter>,
@@ -230,11 +238,12 @@ fun analytics(
     spans: List<WatchSpan> = emptyList(),
     range: StatsRange = StatsRange.All,
     hours: LongRange? = null,
+    categories: Map<String, String> = emptyMap(),
 ): Analytics {
     val subscribed = subscriptions.mapTo(HashSet()) { it.url }
     val spansOf = spans.groupBy { it.videoId }
     val since = range.days?.let { startOfDay(now, zone, daysBack = it - 1L) }
-    val facts = history.filter { since == null || it.lastWatchedAt >= since }.map { e -> Facts(e, zone, subscribed, spansOf) }
+    val facts = history.filter { since == null || it.lastWatchedAt >= since }.map { e -> Facts(e, zone, subscribed, spansOf, categories) }
     val tests = filters.map { it to it.test() }
     // A day picked in the chart is shown whole, even with the chart moved away from it.
     val zoom = hours?.takeIf { filters.none { it.kind == Kind.Day } }
@@ -267,7 +276,7 @@ fun analytics(
     // The days before, as many again: only when the history goes back that far.
     val previous = range.days?.takeIf { zoom == null && history.any { it.lastWatchedAt < since!! } }?.let { days ->
         val from = startOfDay(now, zone, daysBack = 2L * days - 1)
-        val before = history.filter { it.lastWatchedAt in from until since!! }.map { e -> Facts(e, zone, subscribed, spansOf) }
+        val before = history.filter { it.lastWatchedAt in from until since!! }.map { e -> Facts(e, zone, subscribed, spansOf, categories) }
             .filter { f -> tests.all { (_, test) -> test(f) } }
         Share(before.sumOf { it.watchedMs }, before.size)
     }
@@ -309,8 +318,17 @@ fun unwatchedSubscriptions(
 }
 
 /** A history entry with what the Analytics tab counts, groups and filters it by, worked out once. */
-private class Facts(val entry: WatchEntry, zone: ZoneId, subscribedUrls: Set<String>, spansOf: Map<String, List<WatchSpan>>) {
+private class Facts(
+    val entry: WatchEntry,
+    zone: ZoneId,
+    subscribedUrls: Set<String>,
+    spansOf: Map<String, List<WatchSpan>>,
+    categories: Map<String, String>,
+) {
     val id = videoIdOf(entry.video.url)
+
+    /** Its category: the one its channel was put in, if it was, else YouTube's (null before those were recorded). */
+    val category: String? = entry.video.channelUrl?.let(categories::get) ?: entry.category
     val watchedMs = entry.watchedMs()
     private val at = Instant.ofEpochMilli(entry.lastWatchedAt).atZone(zone)
     val day = at.toLocalDate().toEpochDay()
@@ -363,7 +381,7 @@ private fun StatsFilter.test(): (Facts) -> Boolean {
         Kind.Length -> { f -> f.length.toLong() == number }
         Kind.Source -> { f -> f.source?.name == key }
         Kind.Age -> { f -> f.age.toLong() == number }
-        Kind.Category -> { f -> f.entry.category == key }
+        Kind.Category -> { f -> f.category == key }
         Kind.Skipped -> { f -> f.entry.skipped.any { it.category == key } }
     }
 }
@@ -429,8 +447,8 @@ private fun statsOf(facts: List<Facts>, subscribed: Set<String>): WatchStats {
         byAge = ageMs.indices.map { Share(ageMs[it], ageVideos[it]) },
         withAge = ages.size,
         medianAgeMs = ages.getOrNull(ages.size / 2),
-        categories = rank(facts.mapNotNull { f -> f.entry.category?.let { Triple(it, it, f.watchedMs) } }),
-        withCategory = facts.count { it.entry.category != null },
+        categories = rank(facts.mapNotNull { f -> f.category?.let { Triple(it, it, f.watchedMs) } }),
+        withCategory = facts.count { it.category != null },
         skips = skips,
         skippedMs = skips.sumOf { it.skippedMs },
         skippedSegments = skips.sumOf { it.segments },
@@ -478,6 +496,16 @@ internal fun WatchEntry.completion(): Int = when {
 
 /** Watched time of an entry: how far in it got, never past the end. */
 private fun WatchEntry.watchedMs(): Long = positionMs.coerceIn(0, durationMs.takeIf { it > 0 } ?: positionMs)
+
+/**
+ * Your watch time of each channel in [history], by its link, as the Analytics tab counts it:
+ * how far into each of its videos you got. Videos saved without a channel link are left out.
+ */
+fun watchTimeByChannel(history: Collection<WatchEntry>): Map<String, Long> {
+    val time = HashMap<String, Long>()
+    history.forEach { e -> e.video.channelUrl?.let { time.merge(it, e.watchedMs(), Long::plus) } }
+    return time
+}
 
 /**
  * Totals per key, most watched first. Each item is (key, how it's written, watch time); a key

@@ -1,11 +1,15 @@
 package com.antenna.ui
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import androidx.core.net.toUri
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,27 +18,40 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.antenna.data.Backup
 import com.antenna.data.Prefs
 import com.antenna.sponsorblock.SponsorCategory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 private val QUALITIES = listOf(360, 480, 720, 1080, 1440, 2160)
 private val METERED_QUALITIES = listOf(360, 480, 720, 1080, Prefs.SAME_AS_WIFI)
@@ -48,6 +65,68 @@ fun SettingsScreen(onBack: () -> Unit) {
     var maxHeightMetered by remember { mutableIntStateOf(prefs.maxHeightMetered) }
     var hideWatched by remember { mutableStateOf(prefs.hideWatched) }
     var reportSkips by remember { mutableStateOf(prefs.reportSkips) }
+
+    // Backing up to a file, and restoring from one: Android's file picker says where.
+    val activity = LocalActivity.current
+    val scope = rememberCoroutineScope()
+    var backingUp by remember { mutableStateOf(false) }
+    var reading by remember { mutableStateOf(false) }
+    /** A backup read and checked, while it's asked whether to restore it. */
+    var restoring by remember { mutableStateOf<Backup.Contents?>(null) }
+    val backUpTo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Backup.MIME)) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        backingUp = true
+        scope.launch {
+            val done = runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri, "wt")?.use { Backup.write(context, it) }
+                        ?: throw IOException("the file couldn't be opened")
+                }
+            }
+            backingUp = false
+            GlassToast.show(done.fold(onSuccess = { "Backed up" }, onFailure = { "Couldn't back up: ${it.message}" }))
+        }
+    }
+    val restoreFrom = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        reading = true
+        scope.launch {
+            val read = runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { Backup.read(it) }
+                        ?: throw IOException("the file couldn't be opened")
+                }
+            }
+            reading = false
+            read.onSuccess { restoring = it }.onFailure { GlassToast.show(it.message ?: "Couldn't read the backup") }
+        }
+    }
+    restoring?.let { backup ->
+        FrostedDialog(
+            onDismissRequest = { restoring = null },
+            title = { Text("Restore this backup?") },
+            text = {
+                Text(
+                    "${backup.made()}: ${backup.summary()}. It takes the place of everything on this phone: your " +
+                        "subscriptions, watch history and analytics, Watch later, For you and settings. Antenna " +
+                        "starts again with it.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    restoring = null
+                    scope.launch {
+                        val staged = runCatching { withContext(Dispatchers.IO) { Backup.stage(context, backup) } }
+                        staged.onSuccess { activity?.let(::restart) }
+                            .onFailure { GlassToast.show("Couldn't restore: ${it.message}") }
+                    }
+                }) { Text("Restore") }
+            },
+            dismissButton = {
+                TextButton(onClick = { restoring = null }) { Text("Cancel") }
+            },
+        )
+    }
 
     GlassScaffold(
         fields = Fields.ForYou,
@@ -130,6 +209,27 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
+            item { Header("Backup") }
+            item {
+                SettingRow(
+                    "Back up to a file",
+                    detail = "Your subscriptions, watch history and analytics, Watch later, For you and settings, in one file.",
+                    onClick = { if (!backingUp) backUpTo.launch(Backup.fileName()) },
+                ) {
+                    if (backingUp) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
+                }
+            }
+            item {
+                SettingRow(
+                    "Restore from a file",
+                    detail = "Replaces what's on this phone with a backup's.",
+                    // Some file managers don't say a ZIP is one.
+                    onClick = { if (!reading) restoreFrom.launch(arrayOf(Backup.MIME, "application/octet-stream")) },
+                ) {
+                    if (reading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
+                }
+            }
+
             item { Header("About") }
             item { InfoRow("Version", remember(context) { appVersion(context) }) }
             item { InfoRow("Source code", "github.com/amreshh/antenna", onClick = { openLink(context, REPO) }) }
@@ -151,6 +251,29 @@ fun SettingsScreen(onBack: () -> Unit) {
 }
 
 private const val REPO = "https://github.com/amreshh/antenna"
+
+/** "Made on Dec 16, 2026", or with the version that made it when it doesn't say when. */
+private fun Backup.Contents.made(): String =
+    if (createdAt > 0) {
+        "Made on " + DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).format(Instant.ofEpochMilli(createdAt).atZone(ZoneId.systemDefault()))
+    } else {
+        "Made by Antenna $version"
+    }
+
+/** "58 subscriptions, 412 watched videos and 12 in Watch later". */
+private fun Backup.Contents.summary(): String =
+    "${formatCount(subscriptions.toLong(), "subscription")}, ${formatCount(watched.toLong(), "watched video")} " +
+        "and $watchLater in Watch later"
+
+/**
+ * Starts the app again in a new process, which restores the backup put aside (App, at its
+ * start) before anything reads what it replaces.
+ */
+private fun restart(activity: Activity) {
+    val launch = activity.packageManager.getLaunchIntentForPackage(activity.packageName) ?: return
+    activity.startActivity(Intent.makeRestartActivityTask(launch.component))
+    Runtime.getRuntime().exit(0)
+}
 
 /** "0.4.2 (4002)", with " · debug build" for one that isn't a release. */
 private fun appVersion(context: Context): String {

@@ -172,6 +172,7 @@ internal fun OpenSource.label(): String = when (this) {
     OpenSource.History -> "History"
     OpenSource.Search -> "Search"
     OpenSource.Channel -> "Channel pages"
+    OpenSource.Playlist -> "Playlists"
     OpenSource.UpNext -> "Up next"
     OpenSource.Link -> "Links"
 }

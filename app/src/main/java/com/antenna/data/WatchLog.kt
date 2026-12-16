@@ -20,7 +20,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /** Where you opened a video from. */
-enum class OpenSource { ForYou, Subscriptions, WatchLater, History, Search, Channel, UpNext, Link }
+enum class OpenSource { ForYou, Subscriptions, WatchLater, History, Search, Channel, Playlist, UpNext, Link }
 
 /**
  * One stretch of watching: from where a video started playing to where it stopped (a pause,
