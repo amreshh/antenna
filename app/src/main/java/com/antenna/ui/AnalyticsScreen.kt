@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.antenna.data.Analytics
 import com.antenna.data.Channel
+import com.antenna.data.ChannelCategories
 import com.antenna.data.ForYouFeedbackStore
 import com.antenna.data.Prefs
 import com.antenna.data.StatsFilter
@@ -156,14 +157,17 @@ private fun AnalyticsPage(onOpenChannel: (Channel) -> Unit, modifier: Modifier) 
         { picks: List<StatsFilter> -> filters = filters.filter { it.kind != Kind.Day && it.kind != Kind.Hour } + picks }
     }
 
+    // The categories channels were moved to (Subscriptions, Categories): their videos count there.
+    val chosenCategories by remember(context) { ChannelCategories.get(context) }.chosen.collectAsStateWithLifecycle()
     // Worked out off the main thread: it goes through up to 1000 videos (once more for each
     // pick), and the history changes every few seconds while a video plays.
-    val numbers by produceState<Analytics?>(null, entries, filters, loaded, spans, channels, range, zoom) {
+    val numbers by produceState<Analytics?>(null, entries, filters, loaded, spans, channels, range, zoom, chosenCategories) {
         if (!loaded) return@produceState // not "Nothing to show yet" while the history loads
         value = withContext(Dispatchers.Default) {
             analytics(
                 entries.values, filters, System.currentTimeMillis(), subscriptions = channels, spans = spans, range = range,
                 hours = zoom?.let { (a, b) -> a until b },
+                categories = chosenCategories,
             )
         }
     }

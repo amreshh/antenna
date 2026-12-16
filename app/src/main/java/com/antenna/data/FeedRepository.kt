@@ -105,26 +105,32 @@ object FeedRepository {
      * One request of about 45 KB for 30 videos (the feed is 3 to 8 KB). They have their
      * lengths, which the feed leaves out, and the pages go back further than the feed's last
      * 15 uploads, Shorts among them. Shorts and live streams aren't on that tab; YouTube shows
-     * no length for a Short anyway.
+     * no length for a Short anyway. The first page is the channel's page
+     * (YouTubeRepository.channel), which is that same request, so it also has the channel's
+     * subscriber count and description ([VideosPage.about]).
      */
     suspend fun videos(channel: Channel, page: Page? = null): VideosPage = withContext(Dispatchers.IO) {
+        if (page == null) {
+            val first = YouTubeRepository.channel(channel.url)
+            val videos = first.videos.map { it.copy(channelUrl = channel.url) }
+            return@withContext VideosPage(videos, first.nextPage.takeIf { videos.isNotEmpty() }, first.about)
+        }
         val id = channel.url.substringAfter("/channel/", missingDelimiterValue = "")
         require(id.isNotEmpty()) { "Not a channel link: ${channel.url}" }
         val tab = YoutubeChannelTabLinkHandlerFactory.getInstance().fromQuery("channel/$id", listOf(ChannelTabs.VIDEOS), "")
-        val (items, next) = if (page == null) {
-            ChannelTabInfo.getInfo(ServiceList.YouTube, tab).let { it.relatedItems to it.nextPage.takeIf { _ -> it.hasNextPage() } }
-        } else {
-            ChannelTabInfo.getMoreItems(ServiceList.YouTube, tab, page).let { it.items to it.nextPage.takeIf { _ -> it.hasNextPage() } }
-        }
-        val videos = items.filterIsInstance<StreamInfoItem>()
+        val more = ChannelTabInfo.getMoreItems(ServiceList.YouTube, tab, page)
+        val videos = more.items.filterIsInstance<StreamInfoItem>()
             .map { it.toVideoItem(fallbackUploader = channel.name).copy(channelUrl = channel.url) }
             .distinctBy { it.url }
-        VideosPage(videos, next.takeIf { videos.isNotEmpty() })
+        VideosPage(videos, more.nextPage.takeIf { more.hasNextPage() && videos.isNotEmpty() })
     }
 }
 
-/** A page of a channel's Videos tab, newest first, and the page after it: null at the end. */
-class VideosPage(val videos: List<VideoItem>, val next: Page?)
+/**
+ * A page of a channel's Videos tab, newest first, and the page after it: null at the end. The
+ * first page also has what the channel's page says about it ([about]); the others don't.
+ */
+class VideosPage(val videos: List<VideoItem>, val next: Page?, val about: ChannelAbout? = null)
 
 /**
  * One channel's videos, newest first: [feed], its videos in the Subscriptions feed (the RSS's

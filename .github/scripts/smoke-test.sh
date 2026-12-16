@@ -58,19 +58,25 @@ for node in root.iter("node"):
 
 # The middle of the view with the given test tag or content description, for a
 # tap: "x y", or nothing when it isn't on screen.
-center() { # <attribute> <value>
+# The middle of the first view with the given attribute, or with a tag, the first
+# inside the view with that tag.
+center() { # <attribute> <value> [<tag>]
   python3 -I -c '
 import re, sys, xml.etree.ElementTree as ET
 try:
     root = ET.fromstring(sys.stdin.read())
 except ET.ParseError:
     sys.exit()
+if len(sys.argv) > 3:
+    root = next((n for n in root.iter("node") if n.get("resource-id") == sys.argv[3]), None)
+    if root is None:
+        sys.exit()
 for node in root.iter("node"):
     if node.get(sys.argv[1]) == sys.argv[2]:
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
         print((x1 + x2) // 2, (y1 + y2) // 2)
         break
-' "$1" "$2"
+' "$@"
 }
 # YouTube refusing this network (see the top), from an error message.
 limited() { [[ "$1" == "YouTube is limiting requests"* || "$1" == "Can"*"t reach YouTube"* ]]; }
@@ -222,6 +228,8 @@ search() {
   "$adb" shell input tap $at
   sleep 2
   "$adb" shell input text "${query// /%s}"
+  # Enter once the keyboard has taken the text in.
+  sleep 1
   "$adb" shell input keyevent KEYCODE_ENTER
   for _ in $(seq 20); do
     sleep 2
@@ -230,7 +238,9 @@ search() {
       return 1
     fi
     xml=$(ui)
-    if [ -n "$(center resource-id channel_avatar <<< "$xml")" ]; then
+    # An avatar in the results (TAG_SEARCH_RESULTS in MainActivity.kt): For you's
+    # videos, under the search box until it searches, have them too.
+    if [ -n "$(center resource-id channel_avatar search_results <<< "$xml")" ]; then
       screenshot search
       note="for “$query”"
       return 0
@@ -256,7 +266,7 @@ search() {
 channel() {
   local xml at name error
   xml=$(ui)
-  at=$(center resource-id channel_avatar <<< "$xml")
+  at=$(center resource-id channel_avatar search_results <<< "$xml")
   if [ -z "$at" ]; then
     warn="no search results to open a channel from"
     return 0
@@ -281,13 +291,14 @@ channel() {
       note="the channel page shows an error: $error"
       return 1
     fi
-    # Its videos have loaded once a video's channel line is there.
-    if [ -n "$name" ] && grep -q 'text="[^"]* · [^"]*"' <<< "$xml"; then
+    # Its videos have loaded once a video's card is there: found by its tag (TAG_VIDEO_CARD
+    # in VideoLayouts.kt), as on a small screen the mini player can cover all of its text.
+    if [ -n "$name" ] && grep -q 'resource-id="video_card"' <<< "$xml"; then
       screenshot channel
       note="it opened “$name”"
       "$adb" shell input keyevent KEYCODE_BACK
       sleep 2
-      [ -n "$(center resource-id channel_avatar <<< "$(ui)")" ] && return 0
+      [ -n "$(center resource-id channel_avatar search_results <<< "$(ui)")" ] && return 0
       note="Back from “$name” didn't return to the results"
       return 1
     fi

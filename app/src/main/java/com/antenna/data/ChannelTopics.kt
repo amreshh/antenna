@@ -13,6 +13,26 @@ object ChannelTopics {
 
     const val OTHER = "Other"
 
+    /**
+     * YouTube's categories, the ones a video can be put in, A–Z: what a channel can be moved to
+     * when the guess is wrong ([ChannelCategories]), with [OTHER].
+     */
+    val CATEGORIES: List<String> = listOf(
+        "Autos & Vehicles", "Comedy", "Education", "Entertainment", "Film & Animation", "Gaming", "Howto & Style",
+        "Music", "News & Politics", "Nonprofits & Activism", "People & Blogs", "Pets & Animals",
+        "Science & Technology", "Sports", "Travel & Events",
+    )
+
+    /** The topics a channel's name and titles can point at. */
+    internal val guessable: Set<String> get() = KEYWORDS.keys
+
+    /**
+     * Each channel's topic, by url: the category you put it in ([chosen]), else the one
+     * [guessed] for it (what [of] worked out).
+     */
+    fun withChosen(guessed: Map<String, String>, chosen: Map<String, String>): Map<String, String> =
+        guessed.mapValues { (url, topic) -> chosen[url] ?: topic }
+
     /** A watched video's category counts as this many title matches. */
     private const val CATEGORY_WEIGHT = 3
 
@@ -82,6 +102,24 @@ object ChannelTopics {
         "Film & Animation" to listOf("animation", "animated", "cartoon", "anime", "short film", "pixar", "stop motion"),
         "People & Blogs" to listOf("vlog", "vlogs", "day in the life", "storytime", "q&a"),
     )
+
+    /**
+     * The Categories order: [channels] by their topic ([topics], by url; none is [OTHER]), the
+     * topics you watch the most first, and in each, the channels you watch the most first
+     * ([watchTime], by url), then A–Z. A topic's watch time is its channels'. Topics with
+     * none go by how many channels they have, then A–Z; Other is last, as it's what's left.
+     */
+    fun groups(channels: List<Channel>, topics: Map<String, String>, watchTime: Map<String, Long>): List<Pair<String, List<Channel>>> {
+        fun time(channel: Channel) = watchTime[channel.url] ?: 0L
+        return channels.groupBy { topics[it.url] ?: OTHER }
+            .map { (topic, list) -> topic to list.sortedWith(compareByDescending(::time).thenBy { it.name.lowercase() }) }
+            .sortedWith(
+                compareBy<Pair<String, List<Channel>>> { it.first == OTHER }
+                    .thenByDescending { (_, list) -> list.sumOf(::time) }
+                    .thenByDescending { it.second.size }
+                    .thenBy { it.first },
+            )
+    }
 
     /** The topic of each channel, by url. */
     fun of(channels: List<Channel>, feed: List<VideoItem>, history: Collection<WatchEntry>): Map<String, String> {

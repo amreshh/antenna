@@ -127,4 +127,19 @@ class WatchStatsTest {
         assertEquals("3 h 5 min", formatWatchTime((3 * 60 + 5) * 60_000L))
         assertEquals("120 h", formatWatchTime(120 * 3_600_000L + 7 * 60_000L))
     }
+
+    @Test
+    fun `watch time per channel is how far into its videos you got`() {
+        val time = watchTimeByChannel(
+            listOf(
+                watched(video(1, channel = "a"), fraction = 0.5),
+                watched(video(2, channel = "a"), fraction = 1.0),
+                // Saved past the end: counts to the end.
+                watched(video(3, channel = "b"), fraction = 1.5),
+                // No channel link: left out.
+                watched(video(4, withChannelUrl = false)),
+            ),
+        )
+        assertEquals(mapOf(channelUrl("a") to tenMin * 3 / 2, channelUrl("b") to tenMin), time)
+    }
 }

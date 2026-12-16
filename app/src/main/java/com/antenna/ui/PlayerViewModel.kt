@@ -899,10 +899,15 @@ internal fun startSeconds(uri: Uri): Long? {
 internal fun formatCount(count: Long, noun: String): String = when {
     count < 0 -> ""
     count == 1L -> "1 $noun"
-    count < 1_000 -> "$count ${noun}s"
-    count < 1_000_000 -> "${compact(count / 1_000.0)}K ${noun}s"
-    count < 1_000_000_000 -> "${compact(count / 1_000_000.0)}M ${noun}s"
-    else -> "${compact(count / 1_000_000_000.0)}B ${noun}s"
+    else -> "${compactCount(count)} ${noun}s"
+}
+
+/** "532", "1.2K", "25M": a count shortened like YouTube's, without what it counts. */
+internal fun compactCount(count: Long): String = when {
+    count < 1_000 -> "$count"
+    count < 1_000_000 -> "${compact(count / 1_000.0)}K"
+    count < 1_000_000_000 -> "${compact(count / 1_000_000.0)}M"
+    else -> "${compact(count / 1_000_000_000.0)}B"
 }
 
 /** 1.2 for small numbers, 12 / 120 once there are two or more digits, like YouTube. */

@@ -403,6 +403,70 @@ private fun ColourField.disc(screen: Size, strength: Float): Disc {
 /** How much of a blurred edge's colour is left [d] blur spreads inside it (negative: outside it). */
 private fun blurredEdge(d: Float): Float = 1f / (1f + exp(-1.702f * d))
 
+/** What's under a screen: the page's colour with its colour [fields], over the screen in [backdrop] ([Backdrop.bounds]). */
+@Immutable
+internal class Page(val backdrop: Backdrop, val fields: List<ColourField>)
+
+/** The [Page] under the [GlassScaffold] this is in. */
+internal val LocalPage = compositionLocalOf<Page?> { null }
+
+/**
+ * The [page] drawn again behind this, as it is where this is on the screen: for something that
+ * stays put while a list scrolls under it (the channel list's category headings). The rows
+ * going under it go out of sight, and it looks like the page around it rather than a band
+ * across it. No glass: a blur here would have to draw the screen it's in.
+ */
+internal fun Modifier.pageBehind(page: Page, glass: GlassColors): Modifier = this then PageBehindElement(page, glass)
+
+private data class PageBehindElement(val page: Page, val glass: GlassColors) : ModifierNodeElement<PageBehindNode>() {
+    override fun create() = PageBehindNode(page, glass)
+
+    override fun update(node: PageBehindNode) {
+        node.page = page
+        node.glass = glass
+        node.invalidateDraw()
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "pageBehind"
+    }
+}
+
+private class PageBehindNode(var page: Page, var glass: GlassColors) : Modifier.Node(), DrawModifierNode, GlobalPositionAwareModifierNode {
+    /** Where this is, in the window. */
+    private var here = Offset.Zero
+
+    /** The fields' discs, for the screen's size and the glass they were made for: made again only when those change, not as this moves. */
+    private var discs = emptyList<Disc>()
+    private var discsFor: Triple<Size, List<ColourField>, Float>? = null
+
+    override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+        val at = coordinates.positionInRoot()
+        if (at != here) {
+            here = at
+            invalidateDraw()
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        val screen = page.backdrop.bounds
+        val key = Triple(screen.size, page.fields, glass.fieldStrength)
+        if (key != discsFor) {
+            discs = page.fields.map { it.disc(screen.size, glass.fieldStrength) }
+            discsFor = key
+        }
+        drawRect(glass.page)
+        // The fields where they are on the screen: from the screen's corner, not this one's. Only
+        // what's behind this: drawing isn't kept inside it, and the discs are far bigger.
+        clipRect {
+            translate(screen.left - here.x, screen.top - here.y) {
+                discs.forEach { (brush, centre, radius) -> drawCircle(brush, radius, centre) }
+            }
+        }
+        drawContent()
+    }
+}
+
 /** Colour fields a screen sets for itself (Analytics: one set for each part), in place of the frame's. */
 @Stable
 internal class FieldsOverride {
@@ -560,11 +624,14 @@ internal fun GlassScaffold(
                 contentColor = MaterialTheme.colorScheme.onBackground,
             ) { padding ->
                 val direction = LocalLayoutDirection.current
+                val shown = override.fields ?: fields
+                val page = remember(backdrop, shown) { Page(backdrop, shown) }
                 Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
-                    ColourFields(override.fields ?: fields)
+                    ColourFields(shown)
                     CompositionLocalProvider(
                         LocalBars provides Bars(padding.calculateTopPadding(), padding.calculateBottomPadding(), cover),
                         LocalFieldsOverride provides override,
+                        LocalPage provides page,
                     ) {
                         Box(
                             Modifier

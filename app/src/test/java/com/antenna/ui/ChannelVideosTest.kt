@@ -1,5 +1,6 @@
 package com.antenna.ui
 
+import com.antenna.data.ChannelAbout
 import com.antenna.data.TestData.video
 import com.antenna.data.VideosPage
 import org.junit.Assert.assertEquals
@@ -46,5 +47,16 @@ class ChannelVideosTest {
     @Test
     fun `a channel with no videos on its tab has none to load`() {
         assertFalse(ChannelVideos().plus(page(next = null), first = true).hasMore)
+    }
+
+    @Test
+    fun `who the channel is comes with its first page, and stays`() {
+        val about = ChannelAbout(285_000, "Science, every Friday.")
+        val first = ChannelVideos().plus(VideosPage(listOf(video(1)), Page("next"), about), first = true)
+        assertEquals(about, first.about)
+        assertEquals(about, first.plus(page(2), first = false).about)
+        // The first page again, as it is now.
+        val now = about.copy(subscriberCount = 290_000)
+        assertEquals(now, first.plus(VideosPage(listOf(video(0)), Page("next"), now), first = true).about)
     }
 }

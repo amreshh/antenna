@@ -107,8 +107,7 @@ internal fun ScrollsToTop(state: LazyGridState) {
  * held upright; the same on a phone as on a tablet, held either way.
  */
 @Composable
-internal fun VideoGrid(modifier: Modifier = Modifier, content: LazyGridScope.() -> Unit) {
-    val state = rememberLazyGridState()
+internal fun VideoGrid(modifier: Modifier = Modifier, state: LazyGridState = rememberLazyGridState(), content: LazyGridScope.() -> Unit) {
     ScrollsToTop(state)
     CoversTopBar(state)
     LazyVerticalGrid(
@@ -265,6 +264,12 @@ internal val BookmarkBorderIcon: ImageVector by lazy {
 /** On a video's channel avatar (or channel line) that opens the channel: for the smoke test. */
 internal const val TAG_CHANNEL_AVATAR = "channel_avatar"
 
+/**
+ * On each video's card, and each Short's: for the smoke test, which sees a channel's videos have
+ * loaded by them. Their text won't do: on a small screen the mini player can cover all of it.
+ */
+internal const val TAG_VIDEO_CARD = "video_card"
+
 /** A channel's round picture; grey until it loads, or if there is none. */
 @Composable
 internal fun ChannelAvatar(url: String?, modifier: Modifier = Modifier) {
@@ -308,7 +313,8 @@ internal fun VideoCard(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .testTag(TAG_VIDEO_CARD),
     ) {
         VideoThumbnail(item, entry, Modifier.fillMaxWidth(), corner = 12)
         Row(Modifier.padding(top = 8.dp, start = 4.dp)) {
@@ -404,8 +410,7 @@ private fun WatchProgress(entry: WatchEntry?, modifier: Modifier) {
 
 /** Shorts: a grid of tall cards, three across on most phones and more on bigger screens. */
 @Composable
-internal fun ShortsGrid(modifier: Modifier = Modifier, content: LazyGridScope.() -> Unit) {
-    val state = rememberLazyGridState()
+internal fun ShortsGrid(modifier: Modifier = Modifier, state: LazyGridState = rememberLazyGridState(), content: LazyGridScope.() -> Unit) {
     ScrollsToTop(state)
     CoversTopBar(state)
     LazyVerticalGrid(
@@ -433,7 +438,8 @@ internal fun ShortCard(item: VideoItem, onClick: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .testTag(TAG_VIDEO_CARD),
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(9f / 16f).clip(RoundedCornerShape(12.dp))) {
             AsyncImage(

@@ -126,14 +126,28 @@
   (from the time in the link, if it has one: `t=754`, `t=1h2m3s`).
 - **Nothing leaves the phone:** history and subscriptions aren't included in Google Drive
   backups (moving to a new phone with Android's device-to-device transfer still brings them).
+- **Back up and restore** (Settings → Backup): everything the app keeps about you in one file,
+  saved wherever you pick: your subscriptions, watch history, the watch log Analytics counts,
+  Watch later, For you's feedback, the categories you moved channels to, and the settings.
+  Restore it on this phone or another one: Antenna says what's in it first (when it was made,
+  and how many subscriptions, watched videos and Watch later videos it has), then replaces
+  what's on the phone with it and starts again. A file that isn't an Antenna backup, or is from
+  a newer version of the app, is refused without changing anything.
 
 ### Finding videos
 
 - **Search** from the box in the middle of the top bar, on every tab, with YouTube's suggestions
-  under it as you type, and infinite scroll. Tap a result's channel avatar to open the channel:
-  its subscriber count, a Subscribe button and all its videos. The tabs stay along the bottom,
-  under the mini player, like YouTube's, and the search box is at the top of a channel's page
-  too (Back from search returns to the channel).
+  under it as you type, and infinite scroll. Videos come newest first, with channels and
+  playlists among them where YouTube put them, each marked as one: a channel by its round
+  picture and "Channel · 21M subscribers" over a line of its description, a playlist by the
+  stack behind its thumbnail, its length on it, and "Playlist · its channel". Tap a channel, or
+  a video's channel avatar, to open the channel: its subscriber count, a line of its
+  description (tap it for all of it), a Subscribe button, and its Videos, Shorts, Live and
+  Playlists, those it has (pull down for its newest). The row of tabs stays under the top bar as
+  the page scrolls, and each tab keeps its place. A playlist opens on its own page: its videos,
+  its channel (tap it) and its description. The tabs stay along the bottom, under the mini
+  player, like YouTube's, and the search box is at the top of a channel's or playlist's page
+  too (Back from search returns to it).
 - **Subscriptions with no account:** tap Subscribe on any video. The Subscriptions tab shows the
   newest uploads from all your channels (pull down to refresh). It opens straight away with the
   feed as it last loaded, while the fresh one loads. Videos show their length, like everywhere
@@ -142,13 +156,21 @@
   thumbnails. Your channels are listed beside them on tablets, and in a row above them on
   phones, by new activity, A–Z or category; tap one to see only its videos, as far
   back as you scroll: the feed has each channel's last 15 uploads, Shorts among them, so the
-  rest come from the channel's Videos tab, 30 at a time. A blue
+  rest come from the channel's Videos tab, 30 at a time, the first as you pick it. A blue
   dot, like YouTube's, marks a channel with an upload from the last week that wasn't there yet
   when you last opened it in that list. In the New activity order the channels with a dot come
   first; the one you open stays where it is until you pick another, then goes down with the ones
-  you've seen. Among those, and in each category of the Category order, the channels you've
-  watched the most videos of come first. Above a picked channel's videos are its picture and
-  name (tap them for its page) and Subscribed, whose menu unsubscribes. Unsubscribing asks first,
+  you've seen. Among those, the channels you've watched the most videos of come first. In the
+  Categories order, the categories you watch the most come first (by watch time, as Analytics
+  counts it; Other, the channels it can't place, last), and in each, the channels you watch the
+  most. A category's heading stays at the top of the list while its channels scroll under it;
+  tap it to fold them away (it gets the blue dot when one of them would have it). The order you
+  pick and the categories you fold stay as you left them. A channel in the wrong category? Hold
+  it to move it to another (or back to Automatic, the guess): it stays there, and Analytics
+  counts its videos in that category too. Above a
+  picked channel's videos are its picture and name (tap them for its page), its subscriber
+  count and a line of its description (tap it for all of it), and Subscribed, which
+  unsubscribes. Unsubscribing asks first,
   wherever it's a tap away. Import your existing YouTube
   subscriptions from Google Takeout ([below](#importing-your-youtube-subscriptions)), and export
   them as the same kind of file.
@@ -175,7 +197,7 @@
   subscriptions' share of your watch time, the channels you came back to without subscribing
   (Subscribe), once the history goes back 3 months the subscriptions you haven't watched
   (Unsubscribe), and what you hid from For you (Show again). **Discovery**: where you open
-  videos (For you, Subscriptions, Up next, search…), with the time each, and what SponsorBlock
+  videos (For you, Subscriptions, Up next, search, playlists…), with the time each, and what SponsorBlock
   skipped for you.
   **Tap any row with a ›, a bar of the chart or an hour of the week** to narrow the whole tab
   to its videos: a day, an hour, a channel (hold its tile), a category, a kind of skipped
@@ -233,6 +255,15 @@ From the command line: `./gradlew assembleDebug` (needs `ANDROID_HOME` set, or a
 Your own builds are signed with Android Studio's debug key, and the releases with the release
 key. Android won't install one over the other, so uninstall first when you switch.
 
+Release builds ship a **Baseline Profile** (`app/src/release/generated/baselineProfiles/`): the
+code Android compiles ahead of time when the app is installed, rather than as it runs, so it
+starts sooner, and its lists and the player run smoothly from the first time. Make it again
+after big changes, with an emulator or a phone with Android 13 or later connected:
+`./gradlew :app:generateBaselineProfile`. It installs the release build without R8's minifying,
+starts the app, goes through its tabs and watches a video (`baselineprofile/`), then writes what
+ran there. With several connected it does this on each, and keeps what ran on any: a phone and a
+tablet cover both of the player's layouts.
+
 ## How "For you" works
 
 YouTube's personalized home feed is tied to a signed-in Google account, and NewPipeExtractor
@@ -286,7 +317,8 @@ at a time, after the feed has loaded. **⋮ → Export as CSV** on the same scre
 subscriptions in Takeout's format, for importing elsewhere (or back here).
 
 The Categories order guesses each channel's YouTube category from what's already on the
-phone: the category of the videos you watched from it, its name, and its recent titles.
+phone: the category of the videos you watched from it, its name, and its recent titles. When
+it guesses wrong, hold the channel in that list to put it in the right one.
 
 ## When it stops working
 
@@ -414,6 +446,8 @@ app/src/main/java/com/antenna/
 ├── data/YouTubeRepository.kt     search, pagination, stream info
 ├── data/AiLabel.kt               YouTube's "Made with AI" label, from the video's page data
 ├── data/Prefs.kt                 settings (skip categories, max quality)
+├── data/Backup.kt                everything in one file (Settings → Backup), and restoring it
+├── data/ChannelCategories.kt     the categories you moved channels to
 ├── data/Subscriptions.kt         local subscription store + Takeout CSV import
 ├── data/FeedRepository.kt        builds the feed (channel RSS, falls back to the Videos tab), pages a channel's Videos tab
 ├── data/NewUploads.kt            which uploads you've seen: the channel list's blue dots
@@ -432,8 +466,11 @@ app/src/main/java/com/antenna/
 ├── sponsorblock/SponsorBlockClient.kt   segment lookup + skip reporting
 └── ui/                           Compose screens: the tabs (ForYouTab.kt,
                                   SubscriptionsScreens.kt with the feed and channel list,
-                                  WatchLaterTab.kt, HistoryTab.kt; Analytics below), search,
-                                  channel pages, settings, VideoLayouts.kt (the grid of video cards),
+                                  WatchLaterTab.kt, HistoryTab.kt; Analytics below), search
+                                  (ResultCards.kt: its channel and playlist cards), channel pages
+                                  (ChannelAbout.kt: a channel's subscriber count and description),
+                                  PlaylistScreen.kt, Places.kt (the channels and playlists open,
+                                  for Back), settings, VideoLayouts.kt (the grid of video cards),
                                   AppBars.kt (the top bar, its search box and the tabs'
                                   dock), Glass.kt (the frosted glass, and the colours behind
                                   it), and the player: PlayerViewModel.kt (playback, skip loop,
@@ -449,6 +486,7 @@ app/src/main/java/com/antenna/
 app/src/main/res/layout/exo_player_control_view.xml   the video's controls (Media3's layout,
                                   changed: the time and buttons in pills, the chapter seek bar),
                                   sizes in values/dimens.xml
+baselineprofile/                  generates the app's Baseline Profile (BaselineProfileGenerator.kt)
 art/antenna-icon.svg              the icon, as at the top of this page
 art/antenna-icon-adaptive.svg     its full-bleed art, which the launcher icon and the top bar's
                                   logo (res/drawable) are made from

@@ -2,6 +2,9 @@ plugins {
     id("com.android.application")
     // Kotlin is built into AGP 9; only the Compose compiler plugin is applied.
     id("org.jetbrains.kotlin.plugin.compose")
+    // Release builds ship the Baseline Profile in src/release/generated/baselineProfiles/,
+    // which :baselineprofile generates (see its build.gradle.kts): only when asked to.
+    id("androidx.baselineprofile")
 }
 
 android {
@@ -106,8 +109,12 @@ dependencies {
     // collectAsStateWithLifecycle: screens in the background stop collecting (and recomputing)
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     // Images (thumbnails, avatars), fetched with the app's own OkHttp client (see App).
-    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
-    implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
+    implementation("io.coil-kt.coil3:coil-compose:3.7.0")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
+    // Installs the Baseline Profile where Android can't do it itself (an APK installed
+    // without Google Play, as this app's are), so it's compiled ahead of time all the same.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    baselineProfile(project(":baselineprofile"))
 
     // Media3 depends on Guava 33.3.1, which has a known vulnerability
     // (GHSA-xxph-c9ww-hj94, fixed in 33.7.2): use a fixed one. Guava stays compatible
@@ -122,7 +129,7 @@ dependencies {
     // Unit tests (app/src/test): plain JVM tests of the logic that doesn't need Android.
     testImplementation("junit:junit:4.13.2")
     // Android's org.json is only a stub in JVM tests: the real one, for the files' format.
-    testImplementation("org.json:json:20260814")
+    testImplementation("org.json:json:20261213")
 }
 
 /**

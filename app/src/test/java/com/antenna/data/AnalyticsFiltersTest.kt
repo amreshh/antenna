@@ -298,4 +298,26 @@ class AnalyticsFiltersTest {
         assertEquals(1, picked.sittings?.sittings) // video 1's play yesterday, though it was last watched today
         assertEquals(zoomed.sittings, picked.sittings)
     }
+
+    @Test
+    fun `a channel moved to another category counts in it, all of its videos`() {
+        val history = listOf(
+            watched(video(1, channel = "cars")).copy(category = "Autos & Vehicles"),
+            watched(video(2, channel = "cars")).copy(category = "Autos & Vehicles"),
+            watched(video(3, channel = "cars")), // watched before categories were recorded
+            watched(video(4, channel = "games")).copy(category = "Gaming"),
+        )
+        val moved = mapOf(channelUrl("cars") to "Science & Technology")
+        fun category(name: String) = StatsFilter(Kind.Category, name, name)
+
+        val before = analytics(history, emptyList(), NOW, utc).shown
+        assertEquals(listOf("Autos & Vehicles" to 2, "Gaming" to 1), before.categories.map { it.key to it.videos })
+        assertEquals(3, before.withCategory)
+
+        val after = analytics(history, emptyList(), NOW, utc, categories = moved).shown
+        assertEquals(listOf("Science & Technology" to 3, "Gaming" to 1), after.categories.map { it.key to it.videos })
+        assertEquals(4, after.withCategory)
+        assertEquals(3, analytics(history, listOf(category("Science & Technology")), NOW, utc, categories = moved).shown.videos)
+        assertEquals(0, analytics(history, listOf(category("Autos & Vehicles")), NOW, utc, categories = moved).shown.videos)
+    }
 }

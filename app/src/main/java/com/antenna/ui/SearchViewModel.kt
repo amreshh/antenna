@@ -8,6 +8,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.antenna.data.VideoItem
+import com.antenna.data.YouTubeItem
 import com.antenna.data.YouTubeRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -33,7 +34,8 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
 data class SearchUiState(
-    val items: List<VideoItem> = emptyList(),
+    /** Videos, channels and playlists ([newestFirst]). */
+    val items: List<YouTubeItem> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
     val canLoadMore: Boolean = false,
@@ -169,11 +171,16 @@ class SearchViewModel(private val saved: SavedStateHandle) : ViewModel() {
 }
 
 /**
- * Results newest first. YouTube no longer sorts search results by upload date (it ignores
- * that filter), so the app does, for the results loaded so far: a page that loads while
- * scrolling is merged in by date. Ties and unknown dates (last) keep YouTube's order.
+ * Results with their videos newest first. YouTube no longer sorts search results by upload
+ * date (it ignores that filter), so the app does, for the results loaded so far: a page that
+ * loads while scrolling is merged in by date. Ties and unknown dates (last) keep YouTube's
+ * order. Channels and playlists have no date: they stay where YouTube put them, and the
+ * videos go around them.
  */
-private fun List<VideoItem>.newestFirst(): List<VideoItem> = sortedByDescending { it.uploadedAtMs }
+internal fun List<YouTubeItem>.newestFirst(): List<YouTubeItem> {
+    val videos = filterIsInstance<VideoItem>().sortedByDescending { it.uploadedAtMs }.iterator()
+    return map { if (it is VideoItem) videos.next() else it }
+}
 
 private const val LIMITED = "YouTube is limiting requests from this network. Wait a while, or switch networks."
 

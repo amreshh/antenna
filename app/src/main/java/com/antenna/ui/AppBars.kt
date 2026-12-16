@@ -328,7 +328,9 @@ internal fun SearchField(vm: SearchViewModel, anchor: SearchAnchor, onSearch: ()
             lineLimits = TextFieldLineLimits.SingleLine,
             textStyle = textStyle,
             cursorBrush = SolidColor(colors.primary),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            // No autocorrect: searches are often names, which it turns into other words ("rick
+            // astley" into "rick Ashley"). YouTube's suggestions under the box help with typos.
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
             onKeyboardAction = { search() },
             decorator = { field ->
                 Row(
