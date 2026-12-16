@@ -281,8 +281,9 @@ channel() {
       note="the channel page shows an error: $error"
       return 1
     fi
-    # Its videos have loaded once a video's channel line is there.
-    if [ -n "$name" ] && grep -q 'text="[^"]* · [^"]*"' <<< "$xml"; then
+    # Its videos have loaded once a video's card is there: found by its tag (TAG_VIDEO_CARD
+    # in VideoLayouts.kt), as on a small screen the mini player can cover all of its text.
+    if [ -n "$name" ] && grep -q 'resource-id="video_card"' <<< "$xml"; then
       screenshot channel
       note="it opened “$name”"
       "$adb" shell input keyevent KEYCODE_BACK

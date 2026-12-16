@@ -210,7 +210,7 @@ private fun LazyGridScope.channelTabs(
     when {
         tabError != null -> fullWidthItem(key = "tab_error") {
             Column(nothing.padding(16.dp)) {
-                Text(tabError, color = MaterialTheme.colorScheme.error)
+                Text(tabError, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag(TAG_CHANNEL_ERROR))
                 TextButton(onClick = vm::retryTab) { Text("Try again") }
             }
         }
@@ -278,7 +278,7 @@ private fun ChannelTabRow(
     }
 }
 
-/** The channel page's name and error message, for the smoke test. */
+/** The channel page's name and error message (the page's, or its tab's), for the smoke test. */
 internal const val TAG_CHANNEL_NAME = "channel_name"
 internal const val TAG_CHANNEL_ERROR = "channel_error"
 

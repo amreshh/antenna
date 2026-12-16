@@ -257,10 +257,12 @@ key. Android won't install one over the other, so uninstall first when you switc
 
 Release builds ship a **Baseline Profile** (`app/src/release/generated/baselineProfiles/`): the
 code Android compiles ahead of time when the app is installed, rather than as it runs, so it
-starts sooner and scrolls smoothly from the first time. Make it again after big changes, with
-an emulator or a phone with Android 13 or later connected: `./gradlew :app:generateBaselineProfile`.
-It installs the release build without R8's minifying, starts the app and goes through its tabs
-(`baselineprofile/`), then writes what ran there.
+starts sooner, and its lists and the player run smoothly from the first time. Make it again
+after big changes, with an emulator or a phone with Android 13 or later connected:
+`./gradlew :app:generateBaselineProfile`. It installs the release build without R8's minifying,
+starts the app, goes through its tabs and watches a video (`baselineprofile/`), then writes what
+ran there. With several connected it does this on each, and keeps what ran on any: a phone and a
+tablet cover both of the player's layouts.
 
 ## How "For you" works
 
