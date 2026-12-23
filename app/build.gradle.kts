@@ -90,6 +90,7 @@ android {
 dependencies {
     // YouTube stream/search extraction (same library NewPipe uses). Bump this
     // when YouTube breaks things: https://github.com/TeamNewPipe/NewPipeExtractor/releases
+    // Its checksums are in gradle/verification-metadata.xml, which says how to update them.
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
 
     implementation("com.squareup.okhttp3:okhttp:5.5.1")

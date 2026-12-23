@@ -27,7 +27,11 @@ data class FeedResult(
     val failedUrls: Set<String> = emptySet(),
     /** Why each of those failed, by url. */
     val errors: Map<String, Throwable> = emptyMap(),
-)
+) {
+    /** These videos, newest first, and for the channels that failed, those they had [before]. */
+    fun itemsKeeping(before: List<VideoItem>): List<VideoItem> =
+        (items + before.filter { it.channelUrl in failedUrls }).distinctBy { it.url }.sortedByDescending { it.uploadedAtMs }
+}
 
 /**
  * Builds the subscription feed.

@@ -51,4 +51,14 @@ class FeedRepositoryTest {
         FeedRepository.fetch(channels.take(1), skipPageFor = setOf(channels.first().url))
         assertEquals(1, youtube.asked.size)
     }
+
+    @Test
+    fun `a channel that fails keeps the videos it had, and the others' are replaced`() {
+        fun upload(n: Int, channel: String) = TestData.video(n, channel, uploadedAtMs = n.toLong())
+        val before = listOf(upload(3, "a"), upload(2, "b"), upload(1, "gone"))
+        val got = FeedResult(listOf(upload(4, "a")), listOf("b"), setOf(channelUrl("b")))
+        assertEquals(listOf(4, 2).map { watchUrl(id(it)) }, got.itemsKeeping(before).map { it.url })
+        val offline = FeedResult(emptyList(), listOf("a", "b", "gone"), before.mapTo(HashSet()) { it.channelUrl!! })
+        assertEquals(before, offline.itemsKeeping(before))
+    }
 }

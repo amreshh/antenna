@@ -33,8 +33,6 @@ import com.antenna.data.OpenSource
 import com.antenna.data.Prefs
 import com.antenna.data.SubscriptionStore
 import com.antenna.data.WatchLogStore
-import com.antenna.data.WatchSpan
-import com.antenna.data.channelKey
 import com.antenna.data.VideoItem
 import com.antenna.data.WatchHistoryStore
 import com.antenna.data.WatchLaterStore
@@ -49,6 +47,7 @@ import com.antenna.data.watchUrl
 import com.antenna.data.youtubeVideoId
 import com.antenna.player.RefreshLimit
 import com.antenna.player.StreamPicker
+import com.antenna.player.WatchTracker
 import com.antenna.player.chaptersOf
 import com.antenna.player.qualityOf
 import com.antenna.sponsorblock.Segment
@@ -110,7 +109,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private val history = WatchHistoryStore.get(app)
     private val watchLater = WatchLaterStore.get(app)
     private val sponsorBlock = SponsorBlockClient(App.http)
-    private val watchLog = WatchLogStore.get(app)
+    private val watching = WatchTracker(history, WatchLogStore.get(app))
     private val connectivity = Connectivity.get(app)
 
     /**
@@ -123,12 +122,6 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     /** Whether the open video plays once it's loaded: not when it came back paused, after Android ended the app. */
     private var playWhenLoaded = true
-
-    /** Where the videos opened since the app started were opened from, by id: for the watch log. */
-    private val sources = HashMap<String, OpenSource>()
-
-    /** The stretch of watching going on now: it ends when the video pauses, seeks or stops (WatchLogStore). */
-    private var span: WatchSpan? = null
 
     val subscribedChannels: StateFlow<List<Channel>> get() = subscriptions.channels
 
@@ -305,7 +298,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 // starts the next where it lands: what was jumped over wasn't watched.
                 override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
                     if (reason != Player.DISCONTINUITY_REASON_SEEK && reason != Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) return
-                    if (span == null) return
+                    if (!watching.isWatching) return
                     endSpan(oldPosition.positionMs)
                     if (isPlaying) startSpan(newPosition.positionMs)
                 }
@@ -334,12 +327,13 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
      */
     fun open(url: String, source: OpenSource, video: VideoItem? = null, startMs: Long? = null) {
         if (url.sameVideoAs(currentUrl)) {
+            openedAgain(url, source)
             startMs?.let(::playFrom)
             expand()
             return
         }
         backStack.clear()
-        opened(url, source)
+        watching.opened(url, source)
         show(url, addToBackStack = false, video = video, startMs = startMs)
         expand()
     }
@@ -351,9 +345,10 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
      */
     fun openLink(url: String, source: OpenSource, video: VideoItem? = null, startMs: Long? = null) {
         if (!url.sameVideoAs(currentUrl)) {
-            opened(url, source)
+            watching.opened(url, source)
             show(url, addToBackStack = true, video = video, startMs = startMs)
         } else {
+            openedAgain(url, source)
             startMs?.let(::playFrom)
         }
         expand()
@@ -365,24 +360,28 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         player.play()
     }
 
-    /** You opened [url] from [source] (not Back to it): for the watch log. */
-    private fun opened(url: String, source: OpenSource) {
-        videoIdOf(url)?.let { sources[it] = source }
+    /**
+     * You opened [url], the video that's in the player already, from [source]. Taken out of the
+     * history since it was opened, it goes back in, watched from here on. While it's still
+     * loading there's nothing to do: that puts it in the history.
+     */
+    private fun openedAgain(url: String, source: OpenSource) {
+        val video = currentVideo ?: return
+        val info = currentInfo ?: return
+        if (history.entryFor(video.url) != null) return
+        watching.opened(url, source)
+        history.record(video, positionMs = 0, durationMs = info.duration * 1000, related = upNextOf(info), category = info.category)
+        saveProgress()
+        if (isPlaying) startSpan() // without what played before
     }
 
     /** A stretch of watching starts, at [at] in the video. */
     private fun startSpan(at: Long = exoPlayer?.currentPosition ?: 0) {
-        val video = currentVideo ?: return
-        val id = videoIdOf(video.url) ?: return
-        span = WatchSpan(id, video.channelKey(), System.currentTimeMillis(), at, at, sources[id])
+        currentVideo?.let { watching.start(it, at) }
     }
 
     /** The stretch of watching ends, at [at] in the video: into the watch log. */
-    private fun endSpan(at: Long? = exoPlayer?.currentPosition) {
-        val s = span ?: return
-        span = null
-        watchLog.add(s.copy(toMs = at ?: s.toMs))
-    }
+    private fun endSpan(at: Long? = exoPlayer?.currentPosition) = watching.end(at)
 
     /** Stops the video and removes the player from the screen. */
     fun close() {
@@ -672,7 +671,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 // Its page doesn't say it was a live stream; the list it was opened from might, or did before.
                 val wasStream = listed?.isStream == true || history.entryFor(url)?.video?.isStream == true
                 val video = info.toVideoItem().copy(isStream = wasStream || StreamPicker.isLive(info))
-                val related = info.relatedItems.filterIsInstance<StreamInfoItem>().map { it.toVideoItem() }
+                val related = upNextOf(info)
                 currentVideo = video
 
                 // Resume where you left off, unless you'd basically finished it.
@@ -778,8 +777,11 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         // in: near its end is now, not nearly watched.
         if (duration == C.TIME_UNSET || duration <= 0 || player.isCurrentMediaItemLive) return
         val position = if (player.playbackState == Player.STATE_ENDED) duration else player.currentPosition
-        history.record(video, position, duration)
+        history.saveProgress(video, position, duration)
     }
+
+    private fun upNextOf(info: StreamInfo): List<VideoItem> =
+        info.relatedItems.filterIsInstance<StreamInfoItem>().map { it.toVideoItem() }
 
     private fun channelOf(info: StreamInfo): Channel? =
         normalizeChannelUrl(info.uploaderUrl.orEmpty())?.let { url ->
@@ -804,8 +806,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             while (true) {
                 delay(5_000)
                 if (isPlaying) saveProgress()
-                // The stretch so far, kept in case the app is closed before it ends.
-                span?.let { s -> exoPlayer?.let { watchLog.checkpoint(s.copy(toMs = it.currentPosition)) } }
+                exoPlayer?.let { watching.checkpoint(it.currentPosition) }
             }
         }
     }

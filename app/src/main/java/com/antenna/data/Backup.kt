@@ -22,7 +22,7 @@ class BackupException(message: String) : Exception(message)
 
 /**
  * Everything the app keeps about you in one file, to keep somewhere safe or to take to another
- * phone ([write]), and back from it ([read], [stage], then [applyStaged] as the app starts
+ * phone ([make]), and back from it ([read], [stage], then [applyStaged] as the app starts
  * again). The file is a ZIP of:
  *  - backup.json: that it's Antenna's, its format, the app's version and when it was made;
  *  - settings.json: the app's SharedPreferences ([PREFS]): subscriptions, Watch later, For
@@ -101,10 +101,12 @@ object Backup {
     fun fileName(day: LocalDate = LocalDate.now()): String = "antenna-backup-$day.zip"
 
     /**
-     * Writes a backup of everything to [out]. The history, the watch log and what For you
-     * showed come from the stores as they are now, changes not yet saved included.
+     * A backup of everything, whole: only then is the file it goes to opened, which empties one
+     * that's there (an older backup, say). An IOException when it can't be made. The history,
+     * the watch log and what For you showed come from the stores as they are now, changes not
+     * yet saved included.
      */
-    suspend fun write(context: Context, out: OutputStream, now: Long = System.currentTimeMillis()) {
+    suspend fun make(context: Context, now: Long = System.currentTimeMillis()): ByteArray {
         val history = WatchHistoryStore.get(context)
         val log = WatchLogStore.get(context)
         history.awaitLoaded()
@@ -123,7 +125,7 @@ object Backup {
         runCatching { File(context.filesDir, PLAYING).takeIf { it.isFile }?.readBytes() }.getOrNull()?.let { files[PLAYING] = it }
         val prefs = PREFS.associateWith { context.getSharedPreferences(it, Context.MODE_PRIVATE).all }
         val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
-        writeZip(out, manifest(version, now), encodePrefs(prefs), files)
+        return ByteArrayOutputStream().also { writeZip(it, manifest(version, now), encodePrefs(prefs), files) }.toByteArray()
     }
 
     internal fun manifest(version: String, now: Long): JSONObject =

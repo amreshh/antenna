@@ -285,8 +285,9 @@ class ForYouViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * New uploads from your favourite channels you're not subscribed to, from their RSS
-     * feeds (one small request each, like the Subscriptions tab). A failed channel is just
-     * left out.
+     * feeds (one small request each, like the Subscriptions tab). A channel that fails keeps
+     * the uploads it had. When they all do (offline, say), they're asked for again the next
+     * time the list loads, not only after [UPLOADS_MAX_AGE_MS].
      */
     private fun fetchChannelUploads() {
         val now = System.currentTimeMillis()
@@ -302,8 +303,9 @@ class ForYouViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             if (favourites.isEmpty()) return@launch
-            channelUploads.value = FeedRepository.fetch(favourites).items
-            uploadsFetchedAt = now
+            val got = FeedRepository.fetch(favourites)
+            channelUploads.value = got.itemsKeeping(channelUploads.value)
+            if (got.failedUrls.size < favourites.size) uploadsFetchedAt = now
         }
     }
 

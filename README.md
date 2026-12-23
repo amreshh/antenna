@@ -211,7 +211,7 @@
   stretch. It's what Sittings and Where you open videos come from, so they count from when it
   started being recorded. It stays on the phone (a file in the app's storage, out of cloud
   backups, kept 400 days); removing a video from the history, or clearing it, removes its
-  stretches too.
+  stretches too, and nothing more is recorded of one that's still playing until you open it again.
 - **Up next** under every video (Back returns to the previous one), and a **For you** home tab
   built from YouTube's suggestions for what you've watched ([below](#how-for-you-works)), and
   until there are any, from what's popular on YouTube, with each video's channel picture (tap
@@ -394,6 +394,8 @@ everything, and merging it releases exactly what it built and tested
   and every release is signed with the same key.
 - **Security:** CodeQL scans the Kotlin code and the workflows (`codeql.yaml`), and
   Dependabot proposes dependency and action updates weekly (`.github/dependabot.yaml`).
+  NewPipeExtractor comes from JitPack, which builds it on request, so the build checks its
+  checksums. Updating it needs the new ones: `gradle/verification-metadata.xml` says how.
   The signing key is only used by a job that builds nothing (it signs the tested APK with
   `apksigner`), and only runs on `main` and tags.
 - **Small and fast:** release builds are shrunk with R8, which leaves out the code the app
@@ -459,6 +461,7 @@ app/src/main/java/com/antenna/
 ├── data/Recommender.kt           ranks the For you tab from your history, a page at a time
 ├── data/Popular.kt               what For you shows while it's empty: YouTube's popular lists, mixed
 ├── player/StreamPicker.kt        picks the best video-only + audio stream and merges them
+├── player/WatchTracker.kt        the stretch of watching going on now, for the watch log
 ├── player/RefreshLimit.kt        how often a video that stops gets fresh links by itself
 ├── player/YoutubeDataSource.kt   fetches stream bytes the way YouTube expects (POST, rn, range, chunks)
 ├── player/SeekBarSegments.kt     draws the SponsorBlock segments on the seek bar
