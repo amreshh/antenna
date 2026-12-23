@@ -14,8 +14,11 @@ import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeChannelT
 import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 data class FeedResult(
     val items: List<VideoItem>,
@@ -41,7 +44,8 @@ object FeedRepository {
     /**
      * The newest uploads of [channels]. For those in [skipPageFor] (they failed lately, so
      * likely gone) a failed RSS feed isn't followed by the channel's page: that's about
-     * 180 KB, against 8 KB for the feed.
+     * 180 KB, against 8 KB for the feed. Once YouTube limits requests, the rest aren't asked
+     * (they would only fail, and keep it limiting): they fail with that.
      */
     suspend fun fetch(
         channels: List<Channel>,
@@ -50,11 +54,16 @@ object FeedRepository {
     ): FeedResult = coroutineScope {
         val gate = Semaphore(PARALLEL_REQUESTS)
         val done = AtomicInteger(0)
+        val limited = AtomicReference<ReCaptchaException?>()
 
         val results = channels.map { channel ->
             async(Dispatchers.IO) {
                 gate.withPermit {
-                    val r = runCatching { fetchChannel(channel, skipPage = channel.url in skipPageFor) }
+                    val r = runCatching {
+                        limited.get()?.let { throw it }
+                        fetchChannel(channel, skipPage = channel.url in skipPageFor)
+                    }
+                        .onFailure { if (it is ReCaptchaException) limited.set(it) }
                         .onFailure { Log.d(TAG, "Feed failed for ${channel.name}", it) } // debug builds only: it names the channel
                     onProgress(done.incrementAndGet(), channels.size)
                     channel to r
@@ -76,6 +85,8 @@ object FeedRepository {
     private fun fetchChannel(channel: Channel, skipPage: Boolean): List<VideoItem> =
         try {
             fromRss(channel)
+        } catch (e: ReCaptchaException) {
+            throw e // not flaky: its page would be refused too, or make it worse
         } catch (e: Exception) {
             if (skipPage) throw e
             Log.d(TAG, "RSS failed for ${channel.name}, falling back to channel page")
@@ -113,24 +124,39 @@ object FeedRepository {
         if (page == null) {
             val first = YouTubeRepository.channel(channel.url)
             val videos = first.videos.map { it.copy(channelUrl = channel.url) }
-            return@withContext VideosPage(videos, first.nextPage.takeIf { videos.isNotEmpty() }, first.about)
+            return@withContext VideosPage(videos, first.nextPage.takeIf { videos.isNotEmpty() }, first.about, hasLive = ChannelTab.Live in first.tabs)
         }
-        val id = channel.url.substringAfter("/channel/", missingDelimiterValue = "")
-        require(id.isNotEmpty()) { "Not a channel link: ${channel.url}" }
-        val tab = YoutubeChannelTabLinkHandlerFactory.getInstance().fromQuery("channel/$id", listOf(ChannelTabs.VIDEOS), "")
-        val more = ChannelTabInfo.getMoreItems(ServiceList.YouTube, tab, page)
+        val more = ChannelTabInfo.getMoreItems(ServiceList.YouTube, tabOf(channel, ChannelTab.Videos), page)
         val videos = more.items.filterIsInstance<StreamInfoItem>()
             .map { it.toVideoItem(fallbackUploader = channel.name).copy(channelUrl = channel.url) }
             .distinctBy { it.url }
         VideosPage(videos, more.nextPage.takeIf { more.hasNextPage() && videos.isNotEmpty() })
     }
+
+    /**
+     * A page of [channel]'s Live tab, for a channel that has one ([VideosPage.hasLive]): its
+     * streams, on now, coming up and past, newest first, or [page] of them. Like the Videos
+     * tab's, they have their lengths.
+     */
+    suspend fun streams(channel: Channel, page: Page? = null): VideosPage {
+        val got = YouTubeRepository.channelTab(channel, ChannelTab.Live, tabOf(channel, ChannelTab.Live), page)
+        val streams = got.items.filterIsInstance<VideoItem>()
+        return VideosPage(streams, got.next.takeIf { streams.isNotEmpty() })
+    }
+
+    private fun tabOf(channel: Channel, tab: ChannelTab): ListLinkHandler {
+        val id = channel.url.substringAfter("/channel/", missingDelimiterValue = "")
+        require(id.isNotEmpty()) { "Not a channel link: ${channel.url}" }
+        return YoutubeChannelTabLinkHandlerFactory.getInstance().fromQuery("channel/$id", listOf(tab.filter), "")
+    }
 }
 
 /**
- * A page of a channel's Videos tab, newest first, and the page after it: null at the end. The
- * first page also has what the channel's page says about it ([about]); the others don't.
+ * A page of a channel's Videos (or Live) tab, newest first, and the page after it: null at the
+ * end. The first page of Videos also has what the channel's page says about it ([about]) and
+ * whether it has a Live tab ([hasLive]); the others don't.
  */
-class VideosPage(val videos: List<VideoItem>, val next: Page?, val about: ChannelAbout? = null)
+class VideosPage(val videos: List<VideoItem>, val next: Page?, val about: ChannelAbout? = null, val hasLive: Boolean = false)
 
 /**
  * One channel's videos, newest first: [feed], its videos in the Subscriptions feed (the RSS's
@@ -181,6 +207,19 @@ fun List<VideoItem>.withLengths(lengths: Map<String, Long>): List<VideoItem> =
         if (v.durationSeconds > 0) v
         else videoIdOf(v.url)?.let(lengths::get)?.let { v.copy(durationSeconds = it) } ?: v
     }
+
+/**
+ * These videos with those that are among [streams] (a channel's Live tab, or the feed as it was)
+ * marked as streams, with what that says about them: whether they're on now, and their length.
+ */
+fun List<VideoItem>.withStreams(streams: List<VideoItem>): List<VideoItem> {
+    if (streams.isEmpty()) return this
+    val byId = streams.associateBy { videoIdOf(it.url) }
+    return map { v ->
+        val stream = byId[videoIdOf(v.url)] ?: return@map v
+        v.copy(isStream = true, isLive = stream.isLive, durationSeconds = stream.durationSeconds.takeIf { it > 0 } ?: v.durationSeconds)
+    }
+}
 
 /** The lengths these videos have, in seconds, by video id: to keep them when a fresh feed comes in without. */
 fun List<VideoItem>.lengths(): Map<String, Long> =

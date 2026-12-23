@@ -8,6 +8,7 @@ import com.antenna.data.VideosPage
 import com.antenna.data.lengths
 import com.antenna.data.videoIdOf
 import com.antenna.data.withLengths
+import com.antenna.data.withStreams
 import org.schabi.newpipe.extractor.Page
 import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicBoolean
@@ -52,7 +53,7 @@ data class FeedUiState(
  * A channel's Videos tab, as far as it's loaded: further back than its videos in the feed,
  * whose RSS has only its last 15 uploads, Shorts among them. The channel picked in the
  * Subscriptions tab loads more of it as you scroll; the first page also gives the lengths of
- * the channel's videos in the feed.
+ * the channel's videos in the feed. Its Live tab is the same, with its streams.
  */
 data class ChannelVideos(
     /** Newest first. */
@@ -68,6 +69,8 @@ data class ChannelVideos(
      * come with the first page, as it was the last time that loaded.
      */
     val about: ChannelAbout? = null,
+    /** The channel has a Live tab: that comes with the first page of its videos too. */
+    val hasLive: Boolean = false,
 ) {
     /** There's more of the tab to load: its first page, or the one after. */
     val hasMore: Boolean get() = !loaded || next != null
@@ -79,8 +82,8 @@ data class ChannelVideos(
      * loading.
      */
     fun plus(page: VideosPage, first: Boolean): ChannelVideos = when {
-        !loaded -> copy(videos = page.videos, next = page.next, loaded = true, about = page.about ?: about)
-        first -> copy(videos = (page.videos + videos).distinctBy { it.url }, about = page.about ?: about)
+        !loaded -> copy(videos = page.videos, next = page.next, loaded = true, about = page.about ?: about, hasLive = page.hasLive)
+        first -> copy(videos = (page.videos + videos).distinctBy { it.url }, about = page.about ?: about, hasLive = page.hasLive)
         else -> {
             val more = (videos + page.videos).distinctBy { it.url }
             copy(videos = more, next = page.next.takeIf { more.size > videos.size })
@@ -144,6 +147,11 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     /** Channels' Videos tabs as far as they're loaded, by channel url (loadMoreVideos, lengthWanted). */
     val channelVideos: StateFlow<Map<String, ChannelVideos>> = _channelVideos.asStateFlow()
 
+    private val _channelStreams = MutableStateFlow<Map<String, ChannelVideos>>(emptyMap())
+
+    /** Channels' Live tabs as far as they're loaded, by channel url (loadMoreStreams, lengthWanted). */
+    val channelStreams: StateFlow<Map<String, ChannelVideos>> = _channelStreams.asStateFlow()
+
     /** YouTube is limiting requests: no more lengths until the app starts again. */
     private var lengthsLimited = false
 
@@ -179,15 +187,16 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
      * page of its channel's Videos tab (loadVideos), which fills in all of that channel's
      * videos in the feed at once, and saves them with the feed, which keeps them when it's
      * loaded again. So a channel is asked again only when it has a new upload, or the app has
-     * started again since one wasn't found (a live stream: those aren't among its videos).
+     * started again since one wasn't found. Those are mostly live streams, which aren't among
+     * its videos: its Live tab says ([loadStreams]), straight away for one known to be a stream.
      * Shorts are left out: YouTube shows no length for them.
      */
     fun lengthWanted(video: VideoItem) {
         if (video.durationSeconds > 0 || video.isShort || lengthsLimited) return
         val channel = video.channelUrl ?: return
         val id = videoIdOf(video.url) ?: return
-        if (id in lengthsLookedFor || _channelVideos.value[channel]?.loading == true) return
-        loadVideos(channel, page = null, gated = true)
+        if (id in lengthsLookedFor || _channelVideos.value[channel]?.loading == true || _channelStreams.value[channel]?.loading == true) return
+        if (video.isStream) loadStreams(channel, page = null, gated = true) else loadVideos(channel, page = null, gated = true)
     }
 
     /**
@@ -210,6 +219,12 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         if (!was.loading && was.hasMore) loadVideos(channelUrl, was.next)
     }
 
+    /** As [loadMoreVideos], for its streams: more of its Live tab. */
+    fun loadMoreStreams(channelUrl: String) {
+        val was = _channelStreams.value[channelUrl] ?: ChannelVideos()
+        if (!was.loading && was.hasMore) loadStreams(channelUrl, was.next)
+    }
+
     /**
      * Loads a page of [channelUrl]'s Videos tab, [page] or (null) the first, into
      * [channelVideos]. The first page's lengths fill in the channel's videos in the feed, and
@@ -230,7 +245,12 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(items = it.items.withLengths(found)) }
                     save(after = LENGTHS_SAVE_DELAY_MS)
                 }
-                if (page == null) lookedFor(channelUrl)
+                if (page == null) {
+                    // Those that weren't among them are live streams, most likely.
+                    val left = _state.value.items.any { it.channelUrl == channelUrl && it.durationSeconds <= 0 && !it.isShort }
+                    lookedFor(channelUrl)
+                    if (left && got.hasLive && _channelStreams.value[channelUrl]?.loading != true) loadStreams(channelUrl, page = null, gated = true)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -244,12 +264,42 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Loads a page of [channelUrl]'s Live tab, [page] or (null) the first, into
+     * [channelStreams]. Its streams in the feed are marked as such, with their lengths, which
+     * is saved with it. [gated] as for [loadVideos].
+     */
+    private fun loadStreams(channelUrl: String, page: Page?, gated: Boolean = false) {
+        val channel = store.channels.value.firstOrNull { it.url == channelUrl } ?: return
+        updateStreams(channelUrl) { it.copy(loading = true, error = null) }
+        viewModelScope.launch {
+            try {
+                val got = if (gated) lengthsGate.withPermit { FeedRepository.streams(channel, page) }
+                else FeedRepository.streams(channel, page)
+                updateStreams(channelUrl) { it.plus(got, first = page == null).copy(loading = false) }
+                _state.update { it.copy(items = it.items.withStreams(got.videos)) }
+                save(after = LENGTHS_SAVE_DELAY_MS)
+                if (page == null) lookedFor(channelUrl)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is ReCaptchaException) lengthsLimited = true
+                Log.d("Feed", "Streams of ${channel.name} didn't load", e)
+                updateStreams(channelUrl) { it.copy(loading = false, error = e.readable().takeUnless { gated }) }
+                if (page == null && !e.isConnectionProblem()) lookedFor(channelUrl)
+            }
+        }
+    }
+
     /** The lengths of [channelUrl]'s videos in the feed have been looked for: not again (until the app starts again). */
     private fun lookedFor(channelUrl: String) =
         _state.value.items.forEach { v -> if (v.channelUrl == channelUrl) videoIdOf(v.url)?.let(lengthsLookedFor::add) }
 
     private fun updateVideos(channelUrl: String, change: (ChannelVideos) -> ChannelVideos) =
         _channelVideos.update { it + (channelUrl to change(it[channelUrl] ?: ChannelVideos())) }
+
+    private fun updateStreams(channelUrl: String, change: (ChannelVideos) -> ChannelVideos) =
+        _channelStreams.update { it + (channelUrl to change(it[channelUrl] ?: ChannelVideos())) }
 
     /**
      * Saves the feed as it is then, [after] a while. A save still waiting is replaced, so the
@@ -327,6 +377,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     private fun sync(list: List<Channel>) {
         val current = list.map { it.url }.toSet()
         _channelVideos.update { m -> m.filterKeys { it in current } }
+        _channelStreams.update { m -> m.filterKeys { it in current } }
         if (current == loaded || _state.value.refreshing) return
         val removed = loaded - current
         if (removed.isNotEmpty()) {
@@ -432,9 +483,9 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                 val urls = channels.map { it.url }.toSet()
                 loaded = if (replace) urls else loaded + urls
                 _state.update { s ->
-                    // The feed has no lengths: keep the ones found for its videos before. A
-                    // channel that failed keeps the videos it had.
-                    val fresh = result.items.withLengths(s.items.lengths())
+                    // The feed has no lengths, nor says what's a stream: keep what was found for
+                    // its videos before. A channel that failed keeps the videos it had.
+                    val fresh = result.items.withLengths(s.items.lengths()).withStreams(s.items.filter { it.isStream })
                     val merged = if (replace) (fresh + s.items.filter { it.channelUrl in result.failedUrls }).distinctBy { it.url }.sortedByDescending { it.uploadedAtMs }
                     else (s.items + fresh).distinctBy { it.url }.sortedByDescending { it.uploadedAtMs }
                     s.copy(
@@ -446,6 +497,9 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 fetchedAt = now
                 save()
+                // On when last seen: whether they still are, or how long they were.
+                _state.value.items.filter { it.isLive && it.channelUrl in urls }.mapNotNullTo(HashSet()) { it.channelUrl }
+                    .forEach { if (!lengthsLimited && _channelStreams.value[it]?.loading != true) loadStreams(it, page = null, gated = true) }
                 // catch subscriptions that changed while we were loading
                 sync(store.channels.value)
             } catch (e: CancellationException) {

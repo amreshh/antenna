@@ -15,7 +15,9 @@ import com.antenna.data.Prefs
 import com.antenna.data.SubscriptionStore
 import com.antenna.data.WatchHistoryStore
 import com.antenna.data.WatchLaterStore
+import com.antenna.net.FEED_PATH
 import com.antenna.net.OkHttpDownloader
+import com.antenna.ui.GlassToast
 import okhttp3.OkHttpClient
 import org.schabi.newpipe.extractor.NewPipe
 import java.util.concurrent.TimeUnit
@@ -34,7 +36,7 @@ class App : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         // A backup being restored (Settings): in place before anything reads what it replaces.
-        Backup.applyStaged(this)
+        Backup.applyStaged(this)?.let { GlassToast.show(it, long = true) }
         http = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
@@ -75,7 +77,7 @@ class App : Application(), SingletonImageLoader.Factory {
     private object FeedsNotCached : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
             val response = chain.proceed(chain.request())
-            return if (chain.request().url.encodedPath == "/feeds/videos.xml") {
+            return if (chain.request().url.encodedPath == FEED_PATH) {
                 response.newBuilder().header("Cache-Control", "no-store").build()
             } else {
                 response

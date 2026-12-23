@@ -274,8 +274,9 @@ internal fun Modifier.cardRim(shape: Shape, c: AnalyticsColors): Modifier =
 
 /**
  * A few [options] in a glass pill, the one [selected] filled with the data's blue: the
- * Analytics tab's Habits · Content · Discovery, and the Subscriptions tab's Videos · Shorts.
- * Each is as wide as its name ([label]), or with [fill] they share the pill's width (a phone's).
+ * Analytics tab's Habits · Content · Discovery, and the Subscriptions tab's Videos · Shorts · Live.
+ * Each is as wide as its name ([label]), or with [fill] they share the pill's width (a phone's);
+ * its [badge], if it has one, is at its top right corner.
  */
 @Composable
 internal fun <T> PillTabs(
@@ -285,6 +286,7 @@ internal fun <T> PillTabs(
     label: (T) -> String,
     modifier: Modifier = Modifier,
     fill: Boolean = false,
+    badge: (@Composable (T) -> Unit)? = null,
 ) {
     val c = LocalAnalytics.current
     Row(
@@ -303,12 +305,13 @@ internal fun <T> PillTabs(
                     .clip(CircleShape)
                     .background(if (on) c.accent else Color.Transparent)
                     .selectable(selected = on, role = Role.Tab, onClick = { onSelect(option) })
-                    .heightIn(min = 44.dp)
-                    .padding(horizontal = 20.dp),
+                    .heightIn(min = 44.dp),
                 contentAlignment = Alignment.Center,
             ) {
+                if (badge != null) Box(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 7.dp)) { badge(option) }
                 Text(
                     label(option),
+                    modifier = Modifier.padding(horizontal = 20.dp),
                     style = AnalyticsText.body.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium),
                     color = if (on) c.onAccent else c.textSecondary,
                     maxLines = 1,

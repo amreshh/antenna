@@ -151,14 +151,16 @@
 - **Subscriptions with no account:** tap Subscribe on any video. The Subscriptions tab shows the
   newest uploads from all your channels (pull down to refresh). It opens straight away with the
   feed as it last loaded, while the fresh one loads. Videos show their length, like everywhere
-  else. Shorts are kept apart: the feed shows the
-  other videos, and the Shorts chip above them shows the Shorts, in a grid of tall
-  thumbnails. Your channels are listed beside them on tablets, and in a row above them on
+  else. Shorts and live streams are kept apart: the feed shows the
+  other videos, and the pill above them switches to the Shorts, in a grid of tall
+  thumbnails, or to Live, with each stream's length and when it was on ("Streamed 5 days
+  ago"). Your channels are listed beside them on tablets, and in a row above them on
   phones, by new activity, A–Z or category; tap one to see only its videos, as far
   back as you scroll: the feed has each channel's last 15 uploads, Shorts among them, so the
-  rest come from the channel's Videos tab, 30 at a time, the first as you pick it. A blue
+  rest come from the channel's Videos and Live tabs, 30 at a time, the first as you pick it. A blue
   dot, like YouTube's, marks a channel with an upload from the last week that wasn't there yet
-  when you last opened it in that list. In the New activity order the channels with a dot come
+  when you last opened it in that list, and that you haven't watched; when it's a Short or a
+  stream, the pill has a dot there too. In the New activity order the channels with a dot come
   first; the one you open stays where it is until you pick another, then goes down with the ones
   you've seen. Among those, the channels you've watched the most videos of come first. In the
   Categories order, the categories you watch the most come first (by watch time, as Analytics
@@ -386,7 +388,8 @@ everything, and merging it releases exactly what it built and tested
 - **Version:** each release bumps the patch. Put `#minor` or `#major` in the pull request's
   title or in a commit message to bump that instead; the pull request comment shows which
   version merging releases. The first release is the `versionName` in
-  `app/build.gradle.kts`. Changes to only Markdown files and `docs/` release nothing.
+  `app/build.gradle.kts`. Changes to only Markdown files, `docs/` and `.github/` release
+  nothing, as the app would be the same; those to `.github/` are in the next release's notes.
 - **Updates install over each other:** the APK's versionCode is derived from the version,
   and every release is signed with the same key.
 - **Security:** CodeQL scans the Kotlin code and the workflows (`codeql.yaml`), and
@@ -446,6 +449,7 @@ app/src/main/java/com/antenna/
 ├── data/YouTubeRepository.kt     search, pagination, stream info
 ├── data/AiLabel.kt               YouTube's "Made with AI" label, from the video's page data
 ├── data/Prefs.kt                 settings (skip categories, max quality)
+├── data/SafeFiles.kt             reading and replacing the app's files without losing what's in them
 ├── data/Backup.kt                everything in one file (Settings → Backup), and restoring it
 ├── data/ChannelCategories.kt     the categories you moved channels to
 ├── data/Subscriptions.kt         local subscription store + Takeout CSV import
@@ -455,6 +459,7 @@ app/src/main/java/com/antenna/
 ├── data/Recommender.kt           ranks the For you tab from your history, a page at a time
 ├── data/Popular.kt               what For you shows while it's empty: YouTube's popular lists, mixed
 ├── player/StreamPicker.kt        picks the best video-only + audio stream and merges them
+├── player/RefreshLimit.kt        how often a video that stops gets fresh links by itself
 ├── player/YoutubeDataSource.kt   fetches stream bytes the way YouTube expects (POST, rn, range, chunks)
 ├── player/SeekBarSegments.kt     draws the SponsorBlock segments on the seek bar
 ├── player/Chapters.kt            a video's chapters, and which one a moment is in

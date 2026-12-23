@@ -343,6 +343,20 @@ no_crash() {
 "$adb" shell wm dismiss-keyguard
 "$adb" shell settings put system screen_off_timeout 600000
 
+# No on-screen keyboard while the test runs: at Enter, Gboard replaces the last word of
+# the search ("rick astley" became "rick Ashley", or "Nick Ashley", whose results start
+# with channels, not videos), though the search box asks for no autocorrect. Without one,
+# the text goes straight into the box. Put back at the end, for a device that's kept.
+keyboard=$("$adb" shell settings get secure default_input_method | tr -d '\r')
+mapfile -t keyboards < <("$adb" shell ime list -s | tr -d '\r')
+restore_keyboards() {
+  local id
+  for id in "${keyboards[@]}"; do "$adb" shell ime enable "$id"; done > /dev/null
+  [[ "$keyboard" != */* ]] || "$adb" shell ime set "$keyboard" > /dev/null
+}
+trap restore_keyboards EXIT
+for id in "${keyboards[@]}"; do "$adb" shell ime disable "$id"; done > /dev/null
+
 check "It installs" installs
 check "It starts" starts
 check "The home screen shows its tabs" home_screen
