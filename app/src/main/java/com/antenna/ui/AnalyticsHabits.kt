@@ -297,20 +297,21 @@ private fun StatTiles(n: Analytics, today: Long) {
 
 private val TilePadding = PaddingValues(20.dp)
 
-/** Videos, with a ring of the share you watched to the end. */
+/** Videos, with a ring of the share you watched to the end (of those that have one: not live streams). */
 @Composable
 private fun VideosTile(s: WatchStats, modifier: Modifier) {
     val c = LocalAnalytics.current
     val finished = s.completion[0]
+    val withEnd = s.completion.sum()
     AnalyticsCard(modifier, padding = TilePadding) {
         // The ring as big as fits beside the words, or over them in a narrow tile.
         ChartBeside(minChart = 32.dp, maxChart = 56.dp, gap = 14.dp, gapUnder = 10.dp, alignment = Alignment.Start, chart = {
-            Ring(if (s.videos > 0) finished.toFloat() / s.videos else 0f, c.accent, 56.dp, 7.dp)
+            Ring(if (withEnd > 0) finished.toFloat() / withEnd else 0f, c.accent, 56.dp, 7.dp)
         }) {
             Column {
                 Text("Videos", style = AnalyticsText.caption, color = c.textFaint)
                 Text(s.videos.toString(), style = numberStyle(28.sp), color = c.text)
-                Text("${percent(finished.toLong(), s.videos.toLong())} to the end", style = AnalyticsText.caption, color = c.textMuted, maxLines = 1)
+                Text("${percent(finished.toLong(), withEnd.toLong())} to the end", style = AnalyticsText.caption, color = c.textMuted, maxLines = 1)
             }
         }
     }
@@ -411,7 +412,8 @@ private fun FinishCard(stats: WatchStats, picked: StatsFilter?, onPick: (StatsFi
             if (unit == 1) "Each square is one video · $total total" else "Each square is $unit videos · $total total",
         )
         if (total == 0) {
-            EmptyLine("Nothing watched in this range.", Modifier.padding(top = 12.dp))
+            val none = if (stats.videos > 0) "Only live streams here: they have no end to get to." else "Nothing watched in this range."
+            EmptyLine(none, Modifier.padding(top = 12.dp))
             return@AnalyticsCard
         }
         Waffle(

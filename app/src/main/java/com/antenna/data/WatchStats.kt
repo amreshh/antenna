@@ -54,7 +54,8 @@ data class SourceTime(val source: OpenSource, val watchedMs: Long, val videos: I
  * Watch time is how far into each video you got: the history keeps one position per video,
  * so watching something twice, or skipping around, isn't counted separately. It's counted on
  * the day and hour you last watched it. (What you actually played is in the watch log:
- * [Analytics.sittings].)
+ * [Analytics.sittings].) A live stream has no such position: how long you watched it live, from
+ * the watch log, counts instead, and still does once you've opened its replay.
  */
 data class WatchStats(
     val videos: Int,
@@ -74,7 +75,10 @@ data class WatchStats(
      * by [hourIndex] (only hours with any).
      */
     val hourly: Map<Long, Long>,
-    /** How far you get into videos: [finished, over half, under half, barely (under 10%)]. */
+    /**
+     * How far you get into videos: [finished, over half, under half, barely (under 10%)]. Not
+     * live streams, which have no end to get to.
+     */
     val completion: List<Int>,
     /** By how long the videos are ([LENGTH_LABELS]); only videos whose length is known. */
     val byLength: List<LengthTime>,
@@ -329,7 +333,8 @@ private class Facts(
 
     /** Its category: the one its channel was put in, if it was, else YouTube's (null before those were recorded). */
     val category: String? = entry.video.channelUrl?.let(categories::get) ?: entry.category
-    val watchedMs = entry.watchedMs()
+    private val spans = id?.let(spansOf::get).orEmpty()
+    val watchedMs = entry.watchedMs(spans)
     private val at = Instant.ofEpochMilli(entry.lastWatchedAt).atZone(zone)
     val day = at.toLocalDate().toEpochDay()
     val hour = at.hour
@@ -337,8 +342,6 @@ private class Facts(
     val channel = entry.channelKey()
     val subscribed = entry.video.channelUrl?.let { it in subscribedUrls } == true
     val length = lengthOf(entry.durationMs)
-
-    private val spans = id?.let(spansOf::get).orEmpty()
 
     /** Where it was first opened from, when that's recorded. */
     val source = spans.filter { it.source != null }.minByOrNull { it.startedAt }?.source
@@ -402,7 +405,7 @@ private fun statsOf(facts: List<Facts>, subscribed: Set<String>): WatchStats {
     facts.forEach { f ->
         byHour[f.hour] += f.watchedMs
         if (f.watchedMs > 0) hourly.merge(hourIndex(f.day, f.hour), f.watchedMs, Long::plus)
-        completion[f.completion]++
+        if (f.completion >= 0) completion[f.completion]++
         val old = channels[f.channel]
         channels[f.channel] = ChannelTime(
             key = f.channel,
@@ -486,24 +489,31 @@ fun channelUrlOfKey(key: String): String? = key.takeUnless { it.startsWith(NAME_
 
 private const val NAME_KEY = "name:"
 
-/** How far into it you got, as an index of [WatchStats.COMPLETION_LABELS]. */
+/** How far into it you got, as an index of [WatchStats.COMPLETION_LABELS], or -1 without a length (a live stream). */
 internal fun WatchEntry.completion(): Int = when {
+    durationMs <= 0 -> -1
     isWatched -> 0
     fraction >= 0.5f -> 1
     fraction >= 0.1f -> 2
     else -> 3
 }
 
-/** Watched time of an entry: how far in it got, never past the end. */
-private fun WatchEntry.watchedMs(): Long = positionMs.coerceIn(0, durationMs.takeIf { it > 0 } ?: positionMs)
+/** Watched time of an entry: how far in it got, never past the end, and how long it was watched live ([spans] are its own). */
+private fun WatchEntry.watchedMs(spans: List<WatchSpan>): Long =
+    positionMs.coerceIn(0, durationMs.takeIf { it > 0 } ?: positionMs.coerceAtLeast(0)) +
+        spans.sumOf { if (it.live) it.playedMs else 0L }
 
 /**
  * Your watch time of each channel in [history], by its link, as the Analytics tab counts it:
- * how far into each of its videos you got. Videos saved without a channel link are left out.
+ * how far into each of its videos you got, and how long you watched its live streams (from the
+ * watch log's [spans]). Videos saved without a channel link are left out.
  */
-fun watchTimeByChannel(history: Collection<WatchEntry>): Map<String, Long> {
+fun watchTimeByChannel(history: Collection<WatchEntry>, spans: List<WatchSpan>): Map<String, Long> {
+    val live = spans.filter { it.live }.groupBy { it.videoId }
     val time = HashMap<String, Long>()
-    history.forEach { e -> e.video.channelUrl?.let { time.merge(it, e.watchedMs(), Long::plus) } }
+    history.forEach { e ->
+        e.video.channelUrl?.let { time.merge(it, e.watchedMs(live[videoIdOf(e.video.url)].orEmpty()), Long::plus) }
+    }
     return time
 }
 

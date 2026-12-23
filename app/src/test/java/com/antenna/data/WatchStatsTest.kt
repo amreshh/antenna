@@ -139,7 +139,50 @@ class WatchStatsTest {
                 // No channel link: left out.
                 watched(video(4, withChannelUrl = false)),
             ),
+            spans = emptyList(),
         )
         assertEquals(mapOf(channelUrl("a") to tenMin * 3 / 2, channelUrl("b") to tenMin), time)
+    }
+
+    // --- Live streams -------------------------------------------------------------
+
+    private val hour = 3_600_000L
+
+    /** A live stream in the history: no length, and no position. */
+    private fun stream(n: Int, channel: String) =
+        watched(video(n, channel).copy(isStream = true, durationSeconds = 0)).copy(positionMs = 0, durationMs = 0, category = "Music")
+
+    /** [ms] of video [n], watched live. */
+    private fun live(n: Int, ms: Long, at: Long = NOW - 4 * hour) =
+        WatchSpan(TestData.id(n), "c", at, 0, ms, OpenSource.Subscriptions, live = true)
+
+    @Test
+    fun `a live stream counts for as long as it was watched, and isn't one you finish or not`() {
+        val history = listOf(stream(1, "streamer"), watched(video(2, channel = "b"), fraction = 1.0))
+        val spans = listOf(live(1, 2 * hour), live(1, hour, at = NOW - hour))
+        val a = analytics(history, emptyList(), NOW, utc, spans = spans)
+        val s = a.all
+        assertEquals(3 * hour + tenMin, s.watchedMs)
+        assertEquals(3 * hour, a.sittings!!.playedMs) // the same, as far as the log goes
+        assertEquals("streamer" to 3 * hour, s.topChannels.first().let { it.name to it.watchedMs })
+        assertEquals(3 * hour, s.categories.single().watchedMs)
+        assertEquals(3 * hour, s.bySource.single().watchedMs)
+        assertEquals(listOf(1, 0, 0, 0), s.completion)
+        assertEquals(1, s.byLength.sumOf { it.videos })
+        assertEquals(
+            mapOf(channelUrl("streamer") to 3 * hour, channelUrl("b") to tenMin),
+            watchTimeByChannel(history, spans),
+        )
+    }
+
+    @Test
+    fun `watched live, it still counts once its replay is opened`() {
+        val replay = watched(video(1, channel = "streamer"), fraction = 0.05)
+        // The replay's own stretch is in how far into it you got.
+        val spans = listOf(live(1, 3 * hour), live(1, tenMin / 20, at = NOW).copy(live = false))
+        val s = analytics(listOf(replay), emptyList(), NOW, utc, spans = spans).all
+        assertEquals(3 * hour + tenMin / 20, s.watchedMs)
+        assertEquals(listOf(0, 0, 0, 1), s.completion)
+        assertEquals(mapOf(channelUrl("streamer") to s.watchedMs), watchTimeByChannel(listOf(replay), spans))
     }
 }

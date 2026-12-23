@@ -192,8 +192,8 @@
   daily average. Pinch to zoom in to the hours of a few days or out to weeks, drag to go back,
   and hold a bar for its time. Every other card follows the stretch the chart shows, and Show
   all goes back to the whole range. Then tiles for videos (with how many you finished),
-  channels, your day streak and sittings; how much you finish (a square for each video), video
-  length (watch time, and how much you finish, by length), how new videos were when you watched
+  channels, your day streak and sittings; how much you finish (a square for each video, live
+  streams aside), video length (watch time, and how much you finish, by length), how new videos were when you watched
   them, sittings (videos per sitting, rewatched, what was actually played), and when you watch:
   the hours of the week, brighter for more. **Content**: your top channels as tiles as big as
   their watch time (tap one for its channel; See all lists them), YouTube's categories, your
@@ -210,7 +210,7 @@
   watched it), the app records each stretch of watching: which part of the video played, when,
   and where you opened it from. A pause, a seek, a SponsorBlock skip or another video ends a
   stretch. It's what Sittings and Where you open videos come from, so they count from when it
-  started being recorded. It stays on the phone (a file in the app's storage, out of cloud
+  started being recorded, and the watch time of live streams, which have no "how far into it". It stays on the phone (a file in the app's storage, out of cloud
   backups, kept 400 days); removing a video from the history, or clearing it, removes its
   stretches too, and nothing more is recorded of one that's still playing until you open it again.
 - **Up next** under every video (Back returns to the previous one), and a **For you** home tab

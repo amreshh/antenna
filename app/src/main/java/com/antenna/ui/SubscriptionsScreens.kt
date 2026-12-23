@@ -81,6 +81,7 @@ import com.antenna.data.ChannelAbout
 import com.antenna.data.Prefs
 import com.antenna.data.VideoItem
 import com.antenna.data.WatchHistoryStore
+import com.antenna.data.WatchLogStore
 import com.antenna.data.channelFeed
 import com.antenna.data.videoIdOf
 import androidx.compose.ui.semantics.Role
@@ -154,8 +155,16 @@ fun FeedTab(
     val watchedPerChannel = remember(history, historyLoaded) {
         history.entries.value.values.mapNotNull { it.video.channelUrl }.groupingBy { it }.eachCount()
     }
-    // And how long you've watched each one, for the Categories order: counted then too.
-    val watchTimePerChannel = remember(history, historyLoaded) { watchTimeByChannel(history.entries.value.values) }
+    // And how long you've watched each one, for the Categories order: counted then too, once the
+    // watch log (for the live streams) has loaded as well.
+    val watchLog = remember(context) { WatchLogStore.get(context) }
+    val logLoaded by produceState(false, watchLog) {
+        watchLog.awaitLoaded()
+        value = true
+    }
+    val watchTimePerChannel = remember(history, historyLoaded, logLoaded) {
+        watchTimeByChannel(history.entries.value.values, watchLog.spans.value)
+    }
     // The order, and the categories folded away in the Categories one, as they were left.
     val prefs = remember(context) { Prefs(context) }
     var sort by remember(prefs) { mutableStateOf(ChannelSort.entries.firstOrNull { it.name == prefs.channelSort } ?: ChannelSort.NewActivity) }
