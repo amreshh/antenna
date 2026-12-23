@@ -280,6 +280,12 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 }
 
                 override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_READY) {
+                        // It got going again, with another quality or the play button, say: there's
+                        // nothing wrong anymore, and nothing to load again once back online.
+                        playbackError = null
+                        waitingForNetwork.value = null
+                    }
                     if (state == Player.STATE_ENDED) saveProgress()
                 }
 
@@ -564,6 +570,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (player.playbackState == Player.STATE_READY) return@launch // it got going again without them
                 playbackError = e.readable()
                 if (e.isConnectionProblem()) waitingForNetwork.value = since
             }

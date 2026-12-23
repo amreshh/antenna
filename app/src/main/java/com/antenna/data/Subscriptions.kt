@@ -117,7 +117,7 @@ class SubscriptionStore private constructor(context: Context) {
     }
 
     companion object {
-        private const val KEY = "channels"
+        internal const val KEY = "channels"
         private const val KEY_UNREADABLE = "channels_unreadable"
 
         @Volatile

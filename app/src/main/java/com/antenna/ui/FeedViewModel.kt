@@ -124,7 +124,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
 
     private val cache = FeedCache(app)
 
-    /** When the feed was last loaded: saved with it, so it isn't loaded again too soon. */
+    /** When the whole feed was last loaded: saved with it, so it isn't loaded again too soon. */
     private var fetchedAt = 0L
     private var saveJob: Job? = null
 
@@ -373,19 +373,21 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Drops removed channels locally and fetches only newly added ones. */
+    /**
+     * Drops the videos of channels you're no longer subscribed to, and fetches only newly added
+     * channels; or all of them, while none has loaded (the app started offline, say, with the
+     * feed as it was saved).
+     */
     private fun sync(list: List<Channel>) {
         val current = list.map { it.url }.toSet()
         _channelVideos.update { m -> m.filterKeys { it in current } }
         _channelStreams.update { m -> m.filterKeys { it in current } }
+        // Whatever has loaded: videos from the saved feed are there before their channels have.
+        _state.update { s -> if (s.items.all { it.channelUrl in current }) s else s.copy(items = s.items.filter { it.channelUrl in current }) }
+        loaded = loaded intersect current
         if (current == loaded || _state.value.refreshing) return
-        val removed = loaded - current
-        if (removed.isNotEmpty()) {
-            _state.update { s -> s.copy(items = s.items.filter { it.channelUrl in current }) }
-            loaded = loaded - removed
-        }
         val added = list.filter { it.url !in loaded }
-        if (added.isNotEmpty()) fetch(added, replace = false)
+        fetch(added, replace = loaded.isEmpty())
         // Imported, or subscribed to from a page without one: their pictures.
         if (added.any { it.avatarUrl == null }) fillAvatars()
     }
@@ -495,7 +497,8 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                         failedChannels = result.failedChannels,
                     )
                 }
-                fetchedAt = now
+                // Only some channels: the others' videos are still as old as they were.
+                if (replace) fetchedAt = now
                 save()
                 // On when last seen: whether they still are, or how long they were.
                 _state.value.items.filter { it.isLive && it.channelUrl in urls }.mapNotNullTo(HashSet()) { it.channelUrl }

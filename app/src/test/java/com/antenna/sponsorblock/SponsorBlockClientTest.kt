@@ -1,6 +1,11 @@
 package com.antenna.sponsorblock
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -13,6 +18,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Looking up a video's segments (SponsorBlockClient), from a stand-in for SponsorBlock's server. */
 class SponsorBlockClientTest {
@@ -91,6 +98,35 @@ class SponsorBlockClientTest {
         val failure = assertThrows(IOException::class.java) { client.segments() }
         assertTrue(failure.message.orEmpty().contains("503"))
         assertEquals(4, requests.size)
+    }
+
+    @Test
+    fun `cancelled, it doesn't wait for a server that doesn't answer`() {
+        val asked = CountDownLatch(1)
+        val stopped = CountDownLatch(1)
+        val http = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                asked.countDown()
+                val until = System.nanoTime() + 10_000_000_000
+                while (!chain.call().isCanceled() && System.nanoTime() < until) Thread.sleep(5)
+                if (chain.call().isCanceled()) stopped.countDown()
+                throw IOException("no answer")
+            }
+            .build()
+        val failure = assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                withTimeout(5_000) {
+                    // As the player does: its details fail while the segments are being looked up.
+                    coroutineScope<Unit> {
+                        async(Dispatchers.IO) { SponsorBlockClient(http).getSegments(VIDEO, setOf("sponsor")) }
+                        withContext(Dispatchers.IO) { asked.await() }
+                        throw IllegalStateException("members only")
+                    }
+                }
+            }
+        }
+        assertEquals("members only", failure.message)
+        assertTrue(stopped.await(5, TimeUnit.SECONDS))
     }
 
     @Test

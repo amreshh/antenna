@@ -112,6 +112,15 @@ class RestoreTest {
     }
 
     @Test
+    fun `a setting of the wrong type changes nothing, and isn't tried for ever`() {
+        Backup.stage(staged, backup)
+        File(staged, "settings.json").writeText("""{"subscriptions":{"channels":{"type":"int","value":1}}}""")
+        assertEquals(Restored.UNREADABLE, restore())
+        assertTrue(saved.isEmpty())
+        assertFalse(staged.exists())
+    }
+
+    @Test
     fun `another backup put aside takes the place of one restored in part`() {
         Backup.stage(staged, backup)
         block(Backup.LOG)

@@ -111,6 +111,9 @@ class BackupTest {
         val damaged = "This backup is damaged, so it can't be restored."
         val unknownType = JSONObject().put("antenna", JSONObject().put("k", JSONObject().put("type", "colour").put("value", 1)))
         assertRefused(damaged) { read(backup(settings = unknownType)) }
+        // Android throws when it's read as what it should be, at every start.
+        assertRefused(damaged) { read(backup(settings = Backup.encodePrefs(prefs + ("subscriptions" to mapOf("channels" to 1))))) }
+        assertRefused(damaged) { read(backup(settings = Backup.encodePrefs(prefs + ("antenna" to mapOf("max_height" to 720L))))) }
         assertRefused(damaged) { read(backup(files = files + (Backup.HISTORY to "not a history".toByteArray()))) }
         val noSettings = zipOf("backup.json" to Backup.manifest("1.2.3", NOW).toString().toByteArray())
         assertRefused(damaged) { read(noSettings) }

@@ -73,18 +73,18 @@ class Prefs(context: Context) {
         /** [maxHeightMetered]: no lower limit on mobile data. */
         const val SAME_AS_WIFI = 0
 
-        private const val KEY_MAX_HEIGHT_METERED = "max_height_metered"
-        private const val KEY_HIDE_WATCHED = "hide_watched"
-        private const val KEY_ANALYTICS_SECTION = "analytics_section"
-        private const val KEY_CHANNEL_SORT = "channel_sort"
-        private const val KEY_FOLDED_CATEGORIES = "folded_categories"
+        internal const val KEY_MAX_HEIGHT_METERED = "max_height_metered"
+        internal const val KEY_HIDE_WATCHED = "hide_watched"
+        internal const val KEY_ANALYTICS_SECTION = "analytics_section"
+        internal const val KEY_CHANNEL_SORT = "channel_sort"
+        internal const val KEY_FOLDED_CATEGORIES = "folded_categories"
         private const val KEY_OLD_PREFETCH = "prefetch"
-        private const val KEY_CATEGORIES = "sb_categories"
-        private const val KEY_MAX_HEIGHT = "max_height"
-        private const val KEY_REPORT_SKIPS = "sb_report_skips"
-        private const val KEY_MINI_X = "mini_player_x"
-        private const val KEY_MINI_Y = "mini_player_y"
-        private const val KEY_MINI_WIDTH = "mini_player_width"
+        internal const val KEY_CATEGORIES = "sb_categories"
+        internal const val KEY_MAX_HEIGHT = "max_height"
+        internal const val KEY_REPORT_SKIPS = "sb_report_skips"
+        internal const val KEY_MINI_X = "mini_player_x"
+        internal const val KEY_MINI_Y = "mini_player_y"
+        internal const val KEY_MINI_WIDTH = "mini_player_width"
     }
 }
 

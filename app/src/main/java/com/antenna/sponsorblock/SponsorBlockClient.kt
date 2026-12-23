@@ -1,18 +1,19 @@
 package com.antenna.sponsorblock
 
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONException
 import java.io.IOException
 import java.security.MessageDigest
+import kotlin.coroutines.resumeWithException
 
 data class Segment(
     val uuid: String,
@@ -85,19 +86,29 @@ class SponsorBlockClient(
 
     /**
      * One try. Throws IOException when SponsorBlock can't be reached, answers with an error, or
-     * sends something that isn't its list of segments (a Wi-Fi login page, say).
+     * sends something that isn't its list of segments (a Wi-Fi login page, say). Cancelled, it
+     * stops there and then: a video that can't be played says so without waiting for a server
+     * that doesn't answer.
      */
-    private suspend fun lookUp(request: Request, videoId: String): List<Segment> = withContext(Dispatchers.IO) {
-        http.newCall(request).execute().use { resp ->
-            when {
-                resp.code == 404 -> emptyList() // no segments for any video with this prefix
-                !resp.isSuccessful -> throw IOException("SponsorBlock answered HTTP ${resp.code}")
-                else -> try {
-                    parse(resp.body.string(), videoId)
-                } catch (e: JSONException) {
-                    throw IOException("SponsorBlock's answer couldn't be read", e)
-                }
-            }
+    private suspend fun lookUp(request: Request, videoId: String): List<Segment> = suspendCancellableCoroutine { lookup ->
+        val call = http.newCall(request)
+        lookup.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = lookup.resumeWithException(e)
+
+            // The answer is read here, off the main thread, so that cancelling stops this too.
+            override fun onResponse(call: Call, response: Response) =
+                lookup.resumeWith(runCatching { response.use { segmentsIn(it, videoId) } })
+        })
+    }
+
+    private fun segmentsIn(response: Response, videoId: String): List<Segment> = when {
+        response.code == 404 -> emptyList() // no segments for any video with this prefix
+        !response.isSuccessful -> throw IOException("SponsorBlock answered HTTP ${response.code}")
+        else -> try {
+            parse(response.body.string(), videoId)
+        } catch (e: JSONException) {
+            throw IOException("SponsorBlock's answer couldn't be read", e)
         }
     }
 
@@ -108,7 +119,7 @@ class SponsorBlockClient(
         val request = Request.Builder().url(url).post(ByteArray(0).toRequestBody()).build()
         http.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {}
-            override fun onResponse(call: Call, response: okhttp3.Response) = response.close()
+            override fun onResponse(call: Call, response: Response) = response.close()
         })
     }
 

@@ -48,6 +48,30 @@ object Backup {
     /** The SharedPreferences backed up: all of the app's but its caches. */
     internal val PREFS = listOf("antenna", "subscriptions", "watch_later", "for_you", "seen_uploads", ChannelCategories.PREFS)
 
+    /**
+     * The type each setting is read as, by SharedPreferences and key: Android throws when it's
+     * another, which would end the app at every start. The rest are read whatever their type
+     * (channels' categories and uploads seen, by channel), or not at all. A new setting goes here too.
+     */
+    private val TYPES = mapOf(
+        "antenna" to mapOf(
+            Prefs.KEY_CATEGORIES to "strings",
+            Prefs.KEY_FOLDED_CATEGORIES to "strings",
+            Prefs.KEY_MAX_HEIGHT to "int",
+            Prefs.KEY_MAX_HEIGHT_METERED to "int",
+            Prefs.KEY_REPORT_SKIPS to "boolean",
+            Prefs.KEY_HIDE_WATCHED to "boolean",
+            Prefs.KEY_CHANNEL_SORT to "string",
+            Prefs.KEY_ANALYTICS_SECTION to "string",
+            Prefs.KEY_MINI_X to "float",
+            Prefs.KEY_MINI_Y to "float",
+            Prefs.KEY_MINI_WIDTH to "float",
+        ),
+        "subscriptions" to mapOf(SubscriptionStore.KEY to "string"),
+        "watch_later" to mapOf(WatchLaterStore.KEY to "string"),
+        "for_you" to mapOf(ForYouFeedbackStore.KEY_VIDEOS to "string", ForYouFeedbackStore.KEY_CHANNELS to "string"),
+    )
+
     internal const val HISTORY = "watch_history.json"
     internal const val RELATED = "watch_related.json"
     internal const val LOG = "watch_log.jsonl"
@@ -225,13 +249,18 @@ object Backup {
         }
     }
 
-    /** What [encodePrefs] wrote, for the SharedPreferences backed up ([PREFS]); any other is left out. */
+    /**
+     * What [encodePrefs] wrote, for the SharedPreferences backed up ([PREFS]); any other is left
+     * out. Throws [BackupException] when a setting isn't of the type the app reads it as ([TYPES]).
+     */
     internal fun decodePrefs(json: JSONObject): Map<String, Map<String, Any>> = try {
         PREFS.filter(json::has).associateWith { name ->
             val values = json.getJSONObject(name)
             values.keys().asSequence().toList().associateWith { key ->
                 val o = values.getJSONObject(key)
-                when (o.getString("type")) {
+                val type = o.getString("type")
+                if (type != (TYPES[name]?.get(key) ?: type)) throw BackupException(DAMAGED)
+                when (type) {
                     "boolean" -> o.getBoolean("value")
                     "int" -> o.getInt("value")
                     "long" -> o.getLong("value")
