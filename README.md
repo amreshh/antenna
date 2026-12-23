@@ -210,8 +210,9 @@
   watched it), the app records each stretch of watching: which part of the video played, when,
   and where you opened it from. A pause, a seek, a SponsorBlock skip or another video ends a
   stretch. It's what Sittings and Where you open videos come from, so they count from when it
-  started being recorded, and the watch time of live streams, which have no "how far into it". It stays on the phone (a file in the app's storage, out of cloud
-  backups, kept 400 days); removing a video from the history, or clearing it, removes its
+  started being recorded, and the watch time of live streams, which have no "how far into it": each
+  stretch counts on the day it was watched. It stays on the phone (a file in the app's storage,
+  out of cloud backups, kept 400 days); removing a video from the history, or clearing it, removes its
   stretches too, and nothing more is recorded of one that's still playing until you open it again.
 - **Up next** under every video (Back returns to the previous one), and a **For you** home tab
   built from YouTube's suggestions for what you've watched ([below](#how-for-you-works)), and

@@ -185,4 +185,60 @@ class WatchStatsTest {
         assertEquals(listOf(0, 0, 0, 1), s.completion)
         assertEquals(mapOf(channelUrl("streamer") to s.watchedMs), watchTimeByChannel(listOf(replay), spans))
     }
+
+    /** Stream 1, on day and night: watched for two hours every day for 30 days, the first at 5:00 and the second at 6:00. */
+    private val daily = (0 until 30).flatMap { d -> listOf(3, 2).map { h -> live(1, hour, at = NOW - d * TestData.DAY_MS - h * hour) } }
+
+    /** As it's in the history: opened last today. */
+    private val radio = stream(1, "radio").copy(lastWatchedAt = NOW - 3 * hour)
+
+    private fun daily(range: StatsRange, vararg filters: StatsFilter, hours: LongRange? = null) =
+        analytics(listOf(radio), filters.toList(), NOW, utc, spans = daily, range = range, hours = hours)
+
+    private val today = Instant.ofEpochMilli(NOW).atZone(utc).toLocalDate().toEpochDay()
+
+    @Test
+    fun `a stream watched on several days counts on each of them, as in Sittings`() {
+        val week = daily(StatsRange.Week)
+        assertEquals(14 * hour, week.shown.watchedMs)
+        assertEquals(week.sittings!!.playedMs, week.shown.watchedMs)
+        assertEquals(1, week.shown.videos)
+        assertEquals((0L until 7).flatMap { d -> listOf(5, 6).map { hourIndex(today - d, it) to hour } }.toMap(), week.shown.hourly)
+        assertEquals(mapOf(5 to 7 * hour, 6 to 7 * hour), week.shown.byHour.withIndex().filter { it.value > 0 }.associate { it.index to it.value })
+        assertEquals(14 * hour, week.shown.topChannels.single().watchedMs)
+        assertEquals(Share(14 * hour, 1), week.previous)
+        assertEquals(NOW - 6 * TestData.DAY_MS - 3 * hour, week.firstWatched)
+        listOf(StatsRange.Month, StatsRange.All).forEach {
+            val a = daily(it)
+            assertEquals(60 * hour, a.shown.watchedMs)
+            assertEquals(a.sittings!!.playedMs, a.shown.watchedMs)
+        }
+    }
+
+    @Test
+    fun `a day or an hour picked, or zoomed to, has what was watched of a stream then`() {
+        val day = StatsFilter(StatsFilter.Kind.Day, (today - 3).toString(), "3 days ago")
+        val six = StatsFilter(StatsFilter.Kind.Hour, "6", "6:00")
+        val onDay = daily(StatsRange.Week, day)
+        assertEquals(2 * hour, onDay.shown.watchedMs)
+        assertEquals(onDay.sittings!!.playedMs, onDay.shown.watchedMs)
+        assertEquals(14 * hour, onDay.forCard(StatsFilter.Kind.Day).watchedMs) // the chart: all of the range
+        assertEquals(7 * hour, daily(StatsRange.Week, six).shown.watchedMs)
+        assertEquals(hour, daily(StatsRange.Week, day, six).shown.watchedMs)
+        val zoomed = daily(StatsRange.Week, hours = (today - 4) * 24 until (today - 2) * 24)
+        assertEquals(4 * hour, zoomed.shown.watchedMs)
+        assertEquals(zoomed.sittings!!.playedMs, zoomed.shown.watchedMs)
+        assertEquals(0, daily(StatsRange.Week, day, StatsFilter(StatsFilter.Kind.Hour, "7", "7:00")).shown.videos)
+    }
+
+    @Test
+    fun `a stream's replay counts when it was watched, its live time when that was`() {
+        // Watched live 10 days ago, half of its replay today.
+        val replay = watched(video(1, channel = "streamer"), fraction = 0.5)
+        val spans = listOf(live(1, 3 * hour, at = NOW - 10 * TestData.DAY_MS))
+        val week = analytics(listOf(replay), emptyList(), NOW, utc, spans = spans, range = StatsRange.Week)
+        assertEquals(tenMin / 2, week.shown.watchedMs)
+        assertEquals(Share(3 * hour, 1), week.previous)
+        assertEquals(3 * hour + tenMin / 2, analytics(listOf(replay), emptyList(), NOW, utc, spans = spans).shown.watchedMs)
+    }
 }

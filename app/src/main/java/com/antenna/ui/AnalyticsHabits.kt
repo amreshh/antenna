@@ -311,7 +311,8 @@ private fun VideosTile(s: WatchStats, modifier: Modifier) {
             Column {
                 Text("Videos", style = AnalyticsText.caption, color = c.textFaint)
                 Text(s.videos.toString(), style = numberStyle(28.sp), color = c.text)
-                Text("${percent(finished.toLong(), withEnd.toLong())} to the end", style = AnalyticsText.caption, color = c.textMuted, maxLines = 1)
+                val line = if (withEnd == 0 && s.videos > 0) "Only live streams" else "${percent(finished.toLong(), withEnd.toLong())} to the end"
+                Text(line, style = AnalyticsText.caption, color = c.textMuted, maxLines = 1)
             }
         }
     }

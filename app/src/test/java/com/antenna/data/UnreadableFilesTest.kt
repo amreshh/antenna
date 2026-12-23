@@ -40,9 +40,11 @@ class UnreadableFilesTest {
         File(this, "x").writeText("x")
     }
 
+    /** Once nothing's reading it: with the folder gone and the file not there yet, there'd be no file, which is nothing. */
     private fun File.unblock(text: String) {
+        val new = File(path + ".unblocked").apply { writeText(text) }
         deleteRecursively()
-        writeText(text)
+        assertTrue(new.renameTo(this))
     }
 
     private fun saved() = decodeHistory(history.readText(), null).entries.keys
@@ -80,6 +82,7 @@ class UnreadableFilesTest {
         assertTrue(history.isDirectory) // as it was
 
         store.remove(video(3).url)
+        delay(100) // it's saved straight away, which reads the history first
         history.unblock(encodeHistory(TestData.history(watched(video(2)), watched(video(3)))))
         store.flush()
         waitUntil { store.isRead && history.isFile && saved() == setOf(id(1), id(2)) }
