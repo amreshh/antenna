@@ -4,6 +4,7 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
@@ -47,4 +48,19 @@ internal fun File.replaceWith(bytes: ByteArray) {
         next.delete()
         throw e
     }
+}
+
+/**
+ * Adds [line] at the end of this file of lines. After one that was cut short (a crash, a full
+ * disk) it starts a new line, so that only that one is lost.
+ */
+@Throws(IOException::class)
+internal fun File.appendLine(line: String) = RandomAccessFile(this, "rw").use { f ->
+    val end = f.length()
+    val cutShort = end > 0 && run {
+        f.seek(end - 1)
+        f.read() != '\n'.code
+    }
+    f.seek(end)
+    f.write(((if (cutShort) "\n" else "") + line + "\n").toByteArray())
 }

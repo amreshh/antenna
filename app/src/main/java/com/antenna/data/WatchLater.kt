@@ -82,7 +82,7 @@ class WatchLaterStore private constructor(context: Context) {
     }
 
     companion object {
-        private const val KEY = "videos"
+        internal const val KEY = "videos"
         private const val KEY_UNREADABLE = "videos_unreadable"
         private const val MAX_VIDEOS = 1000
 

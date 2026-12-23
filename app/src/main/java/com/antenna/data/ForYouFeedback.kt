@@ -129,8 +129,8 @@ class ForYouFeedbackStore private constructor(context: Context) {
     )
 
     companion object {
-        private const val KEY_VIDEOS = "not_interested"
-        private const val KEY_CHANNELS = "hidden_channels"
+        internal const val KEY_VIDEOS = "not_interested"
+        internal const val KEY_CHANNELS = "hidden_channels"
         private const val MAX_VIDEOS = 1000
         private const val MAX_CHANNELS = 500
 

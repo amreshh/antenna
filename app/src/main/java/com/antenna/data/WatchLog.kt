@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
@@ -91,10 +90,13 @@ class WatchLogStore internal constructor(dir: File) {
     fun add(span: WatchSpan) {
         io.launch {
             if (!isRead) load()
-            playing.delete()
-            if (span.playedMs < MIN_SPAN_MS) return@launch
+            if (span.playedMs < MIN_SPAN_MS) {
+                playing.delete()
+                return@launch
+            }
             try {
-                FileOutputStream(file, true).use { it.write((span.toJson() + "\n").toByteArray()) }
+                file.appendLine(span.toJson())
+                playing.delete() // only now: until it's in the log, its checkpoint is all there is of it
             } catch (e: IOException) {
                 Log.w(TAG, "Save failed", e)
             }
@@ -117,6 +119,8 @@ class WatchLogStore internal constructor(dir: File) {
     fun remove(videoId: String) {
         io.launch {
             if (!isRead) load()
+            // Still there when it couldn't be added to the log: not to come back from it.
+            if (runCatching { spanFromJson(playing.readText()) }.getOrNull()?.videoId == videoId) playing.delete()
             if (_spans.value.none { it.videoId == videoId }) return@launch
             _spans.update { spans -> spans.filterNot { it.videoId == videoId } }
             if (isRead) rewrite(_spans.value)

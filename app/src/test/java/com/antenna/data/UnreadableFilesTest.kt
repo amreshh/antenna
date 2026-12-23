@@ -135,4 +135,58 @@ class UnreadableFilesTest {
         store.remove(before.videoId)
         waitUntil { log.readText().isEmpty() }
     }
+
+    @Test
+    fun `a line cut short loses only itself`() = runBlocking {
+        log.writeText(span(3).toJson() + "\n" + span(2).toJson().dropLast(10))
+        val store = WatchLogStore(dir)
+        store.awaitLoaded()
+        store.add(span(1))
+        waitUntil { store.spans.value.size == 2 }
+        val again = WatchLogStore(dir)
+        again.awaitLoaded()
+        assertEquals(listOf(id(3), id(1)), again.spans.value.map { it.videoId })
+    }
+
+    @Test
+    fun `a stretch that can't be added to the log is still there the next time`() = runBlocking {
+        val store = WatchLogStore(dir)
+        store.awaitLoaded()
+        val span = span(1)
+        store.checkpoint(span)
+        log.block()
+        store.add(span)
+        waitUntil { store.spans.value.size == 1 }
+        log.deleteRecursively()
+        val again = WatchLogStore(dir)
+        again.awaitLoaded()
+        assertEquals(listOf(span), again.spans.value)
+        assertFalse(File(dir, Backup.PLAYING).exists())
+    }
+
+    @Test
+    fun `one that couldn't be added doesn't come back once it's removed from the history`() = runBlocking {
+        val store = WatchLogStore(dir)
+        store.awaitLoaded()
+        store.checkpoint(span(1))
+        log.block()
+        store.add(span(1))
+        store.remove(id(1))
+        waitUntil { !File(dir, Backup.PLAYING).exists() && store.isRead && store.spans.value.isEmpty() }
+    }
+
+    @Test
+    fun `a stretch in the log leaves no checkpoint, and isn't added twice`() = runBlocking {
+        val span = span(1)
+        log.writeText(span.toJson() + "\n")
+        File(dir, Backup.PLAYING).writeText(span.copy(toMs = 25_000).toJson()) // closed before it was deleted
+        val store = WatchLogStore(dir)
+        store.awaitLoaded()
+        assertEquals(listOf(span), store.spans.value)
+        store.checkpoint(span(2))
+        store.add(span(2))
+        waitUntil { store.spans.value.size == 2 }
+        assertFalse(File(dir, Backup.PLAYING).exists())
+        assertEquals(2, log.readLines().size)
+    }
 }
