@@ -41,7 +41,9 @@ name: ci
 # comment says which version merging releases; when main builds the APK
 # itself, it reads the merged pull request's title too. (With no tags yet, the
 # first release is versionName in app/build.gradle.kts.) Changes to nothing but
-# the docs (Markdown files and docs/) release nothing.
+# the docs (Markdown files and docs/) and .github/ release nothing: the app would
+# be the same. Those to .github/ are checked like any other, and are in the notes
+# of the next release.
 #
 # Which APK main releases: every file but the docs is fingerprinted, and a pull
 # request keeps its APK as the apk-<fingerprint> artifact. main takes it from
@@ -86,6 +88,8 @@ env:
   # The docs, as git pathspecs separated by spaces: everything else is the code
   # the fingerprint covers.
   DOCS: ":(exclude)*.md :(exclude)docs/"
+  # What isn't in the app either: with the docs, what releases nothing.
+  CI_FILES: ":(exclude).github/"
 
 jobs:
   # Fingerprints the code, works out the version, and on main finds the APK the
@@ -103,6 +107,8 @@ jobs:
       version: ${{ steps.tested.outputs.version || steps.version.outputs.version }}
       previous: ${{ steps.version.outputs.previous }}
       release: ${{ steps.version.outputs.release }}
+      app-changed: ${{ steps.version.outputs.app-changed }}
+      cache: ${{ steps.version.outputs.cache }}
       build: ${{ steps.tested.outputs.build }}
       tested-run: ${{ steps.tested.outputs.run }}
     steps:
@@ -159,7 +165,16 @@ jobs:
             fi
           }
 
+          # Whether what's in the app changed since the last release.
+          read -ra docs <<< "$DOCS"
+          read -ra ci_files <<< "$CI_FILES"
+          app_changed=true
+          if [ -n "$last" ] && git diff --quiet "$last" HEAD -- . "${docs[@]}" "${ci_files[@]}"; then
+            app_changed=false
+          fi
+
           release=false
+          cache=false
           case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
             pull_request:*)
               # Its title and commits (HEAD is the test merge: its base, then its head).
@@ -179,13 +194,15 @@ jobs:
               release=true
               ;;
             push:refs/heads/main)
-              read -ra docs <<< "$DOCS"
               if git tag --points-at HEAD | grep -E "$stable" > /dev/null; then
                 echo "HEAD is already released, nothing to do"
-              elif [ -n "$last" ] && git diff --quiet "$last" HEAD -- . "${docs[@]}"; then
-                echo "Only the docs changed since $last, nothing to release"
+              elif [ "$app_changed" != true ]; then
+                echo "Only the docs and .github/ changed since $last, nothing to release"
+                # A new version of an action (or of the JDK) can miss Gradle's cache.
+                git diff --quiet HEAD^1 HEAD -- . "${docs[@]}" || cache=true
               else
                 release=true
+                cache=true
               fi
               # The merged pull request's title as well as the commit messages, as
               # its own run had it: a "#minor" only in the title is in no commit
@@ -209,6 +226,8 @@ jobs:
             echo "version=$version"
             echo "previous=$last"
             echo "release=$release"
+            echo "app-changed=$app_changed"
+            echo "cache=$cache"
           } >> "$GITHUB_OUTPUT"
 
       # main: no build when the merged pull request's run built and tested this
@@ -725,7 +744,7 @@ jobs:
   # what's missing.
   cache:
     needs: plan
-    if: github.ref == 'refs/heads/main' && needs.plan.outputs.release == 'true'
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.cache == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     continue-on-error: true
@@ -805,6 +824,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.ref }}
           VERSION: ${{ needs.plan.outputs.version }}
           CHANGED: ${{ needs.plan.outputs.code-changed }}
+          APP_CHANGED: ${{ needs.plan.outputs.app-changed }}
           TEST: ${{ needs.test.result }}
           LINT: ${{ needs.lint.result }}
           WORKFLOWS: ${{ needs.workflows.result }}
