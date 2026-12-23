@@ -47,8 +47,10 @@ import com.antenna.data.toVideoItem
 import com.antenna.data.videoIdOf
 import com.antenna.data.watchUrl
 import com.antenna.data.youtubeVideoId
+import com.antenna.player.RefreshLimit
 import com.antenna.player.StreamPicker
 import com.antenna.player.chaptersOf
+import com.antenna.player.qualityOf
 import com.antenna.sponsorblock.Segment
 import com.antenna.sponsorblock.SponsorBlockClient
 import com.antenna.sponsorblock.SponsorCategory
@@ -84,9 +86,6 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         const val STATE_EXPANDED = "player_expanded"
         const val STATE_FULLSCREEN = "player_fullscreen"
         const val STATE_SPEED = "player_speed"
-
-        /** Fresh links per video before giving up and showing the error. */
-        const val MAX_REFRESHES = 3
 
         /** How far the controls' ⟲ and ⟳ (and double-tapping the video) go back and forward. */
         const val SEEK_INCREMENT_MS = 10_000L
@@ -166,7 +165,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     var chosenQuality by mutableStateOf<Int?>(null)
         private set
 
-    /** The quality playing now (the video's shorter side), once it's known. */
+    /** The quality playing now ([qualityOf] its size), once it's known. */
     var playingQuality by mutableStateOf<Int?>(null)
         private set
 
@@ -205,8 +204,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     /** Fetching fresh stream links after a playback error ([refreshStreams]). */
     private var refreshJob: Job? = null
 
-    /** How many times this video's links were refreshed after an error. */
-    private var refreshes = 0
+    /** How often this video's links are refreshed after an error, before giving up and showing it. */
+    private val refreshLimit = RefreshLimit()
 
     // When the open video started loading, when its streams went to the player, and when its
     // first frame showed: for how long it took to start playing, logged then (logStart).
@@ -286,6 +285,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
                 override fun onIsPlayingChanged(playing: Boolean) {
                     this@PlayerViewModel.isPlaying = playing
+                    refreshLimit.onPlaying(playing, SystemClock.elapsedRealtime())
                     if (playing) {
                         logStart()
                         startSpan()
@@ -307,7 +307,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 override fun onEvents(player: Player, events: Player.Events) {
                     showPlayButton = Util.shouldShowPlayButton(player)
                     playingQuality = player.videoSize.let { size ->
-                        if (size.width > 0 && size.height > 0) minOf(size.width, size.height) else null
+                        if (size.width > 0 && size.height > 0) qualityOf(size.width, size.height) else null
                     }
                 }
             })
@@ -394,7 +394,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         qualities = emptyList()
         chosenQuality = null
         refreshJob?.cancel()
-        refreshes = 0
+        refreshLimit.reset()
         playbackError = null
         waitingForNetwork.value = null
         segments = emptyList()
@@ -501,8 +501,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     /**
      * The video stopped with an error. A network or HTTP problem (a refused or expired link,
      * a server that stayed unavailable through PatientRetryPolicy's retries) gets fresh links
-     * from YouTube, often from another server, and carries on from the same spot, up to
-     * [MAX_REFRESHES] times. YouTube's links also expire after some hours, which this covers
+     * from YouTube, often from another server, and carries on from the same spot, as often as
+     * [RefreshLimit] allows. YouTube's links also expire after some hours, which this covers
      * when a long-paused video is played again. Anything else is shown, with Try again; a lost
      * connection also tries again by itself once the device is back online ([retryWhenOnline]).
      */
@@ -515,8 +515,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         }
         // Media3's ERROR_CODE_IO_* codes, 2000-2999: network and HTTP problems.
         val network = error.errorCode in 2000..2999
-        if (network && currentInfo != null && refreshes < MAX_REFRESHES) {
-            refreshes++
+        if (network && currentInfo != null && refreshLimit.take(SystemClock.elapsedRealtime())) {
             refreshStreams()
         } else {
             playbackError = "Playback failed (${error.errorCodeName}): ${error.cause?.message ?: error.message}"
@@ -536,7 +535,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             show(url, addToBackStack = false, video = (uiState as? PlayerUiState.Error)?.video)
             return
         }
-        refreshes = 0
+        refreshLimit.reset()
         playbackError = null
         refreshStreams(play = true)
     }
@@ -591,7 +590,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             show(url, addToBackStack = false, autoplay = playWhenLoaded, video = (uiState as? PlayerUiState.Error)?.video)
             return
         }
-        refreshes = 0
+        refreshLimit.reset()
         playbackError = null
         refreshStreams()
     }
@@ -629,7 +628,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         qualities = emptyList()
         chosenQuality = null // each video starts on Auto
         refreshJob?.cancel()
-        refreshes = 0
+        refreshLimit.reset()
         playbackError = null
         waitingForNetwork.value = null
         playWhenLoaded = autoplay
@@ -663,7 +662,9 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
                 val details = YouTubeRepository.details(url)
                 val info = details.info
-                val video = info.toVideoItem()
+                // Its page doesn't say it was a live stream; the list it was opened from might, or did before.
+                val wasStream = listed?.isStream == true || history.entryFor(url)?.video?.isStream == true
+                val video = info.toVideoItem().copy(isStream = wasStream || StreamPicker.isLive(info))
                 val related = info.relatedItems.filterIsInstance<StreamInfoItem>().map { it.toVideoItem() }
                 currentVideo = video
 

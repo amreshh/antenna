@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.stateDescription
 import com.antenna.data.SeenUploads
 import com.antenna.data.channelsWithNewUploads
 import com.antenna.data.newActivityOrder
+import com.antenna.data.newUploads
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.produceState
@@ -60,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -93,6 +95,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.unit.LayoutDirection
 import com.antenna.data.watchTimeByChannel
+import com.antenna.data.withStreams
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.heightIn
@@ -172,20 +175,25 @@ fun FeedTab(
     // One you've unsubscribed from since counts as none.
     val wide = isWideWindow()
     val selected = picked?.takeIf { url -> channels.any { it.url == url } }
-    /** Shorts instead of the other videos (the pill above the feed). */
-    var showShorts by rememberSaveable { mutableStateOf(false) }
+    /** The part of the feed picked in the pill above it. */
+    var part by rememberSaveable { mutableStateOf(FeedPart.Videos) }
 
     // Channels with an upload you haven't seen get a blue dot in the list. The channel open in
     // it has its uploads seen, and any that come in while it's open.
     val seenUploads = remember(context) { SeenUploads.get(context) }
     val seen by seenUploads.seen.collectAsStateWithLifecycle()
-    val withNew = remember(state.items, seen) { channelsWithNewUploads(state.items, seen, System.currentTimeMillis()) }
-    val selectedIds = remember(state.items, selected) {
-        selected?.let { c -> state.items.filter { it.channelUrl == c }.mapNotNullTo(HashSet()) { videoIdOf(it.url) } }
+    val withNew = remember(state.items, seen, watched) { channelsWithNewUploads(state.items, seen, System.currentTimeMillis(), watched) }
+    val selectedUploads = remember(state.items, selected) { selected?.let { c -> state.items.filter { it.channelUrl == c } } }
+    LaunchedEffect(selected, selectedUploads) {
+        if (selected != null && selectedUploads != null) seenUploads.markSeen(selected, selectedUploads)
     }
-    LaunchedEffect(selected, selectedIds) {
-        if (selected != null && selectedIds != null) seenUploads.markSeen(selected, selectedIds)
-    }
+    /**
+     * The new uploads (ids) the picked channel had when it was picked, and the parts of its
+     * videos shown since: the pill has a dot on the others with one of them, or a new Short
+     * would leave you looking for it among the videos.
+     */
+    var newWhenPicked by remember { mutableStateOf(emptySet<String>()) }
+    var partsSeen by remember { mutableStateOf(emptySet<FeedPart>()) }
     /**
      * The channel picked while it had new uploads: in the New activity order it stays with the
      * new ones while it's open, so it doesn't drop away under your finger, and goes down with
@@ -194,40 +202,59 @@ fun FeedTab(
     var keptNew by rememberSaveable { mutableStateOf<String?>(null) }
     val onSelect = { url: String? ->
         keptNew = url?.takeIf { it in withNew }
+        if (url != picked) {
+            newWhenPicked = newUploads(state.items.filter { it.channelUrl == url }, seen, System.currentTimeMillis(), watched)
+                .mapNotNullTo(HashSet()) { videoIdOf(it.url) }
+            partsSeen = emptySet()
+            part = FeedPart.Videos // rather than another channel's Shorts or Live
+        }
         picked = url
     }
 
     val channelVideos by vm.channelVideos.collectAsStateWithLifecycle()
     /** The picked channel's Videos tab as far as it's loaded: it goes back further than its feed. */
     val more = selected?.let { channelVideos[it] ?: ChannelVideos() }
+    val channelStreams by vm.channelStreams.collectAsStateWithLifecycle()
+    /** And its Live tab, if it has one. */
+    val moreStreams = selected?.takeIf { more?.hasLive == true }?.let { channelStreams[it] ?: ChannelVideos() }
     // Its subscriber count and description, for the header above its videos, come with that
     // tab's first page.
     LaunchedEffect(selected) { selected?.let(vm::channelPicked) }
-    val visible = remember(state.items, more?.videos, watched, hideWatched, selected, channels) {
+    val visible = remember(state.items, more?.videos, moreStreams?.videos, watched, hideWatched, selected, channels) {
         // The feed doesn't come with avatars, but the subscriptions mostly have them.
         val avatars = channels.associate { it.url to it.avatarUrl }
         val shown = if (selected == null) state.items
-        else channelFeed(state.items.filter { it.channelUrl == selected }, more?.videos.orEmpty())
+        else {
+            val streamsTab = moreStreams?.videos.orEmpty()
+            val (streams, videos) = state.items.filter { it.channelUrl == selected }.withStreams(streamsTab).partition { it.isStream }
+            channelFeed(videos, more?.videos.orEmpty()) + channelFeed(streams, streamsTab)
+        }
         shown
             .filterNot { v -> hideWatched && videoIdOf(v.url)?.let { it in watched } == true }
             .map { v -> if (v.channelAvatarUrl != null) v else v.copy(channelAvatarUrl = avatars[v.channelUrl]) }
     }
-    // Shorts on their own, so they don't crowd out the videos.
-    val (shorts, videos) = remember(visible) { visible.partition { it.isShort } }
+    // Shorts on their own, so they don't crowd out the videos; and live streams, like YouTube.
+    val parts = remember(visible, moreStreams == null) { feedParts(visible, withLive = moreStreams != null) }
+    val shownPart = part.takeIf { it in parts } ?: FeedPart.Videos
+    LaunchedEffect(selected, shownPart) { partsSeen += shownPart }
+    val partsWithNew = remember(parts, newWhenPicked, partsSeen, shownPart) {
+        parts.filter { (p, items) -> p != shownPart && p !in partsSeen && items.any { videoIdOf(it.url) in newWhenPicked } }.keys
+    }
     val feed = @Composable { m: Modifier, strip: (@Composable () -> Unit)? ->
         FeedGrid(
-            state, videos, shorts,
-            showShorts = showShorts && shorts.isNotEmpty(),
-            onShowShorts = { showShorts = it },
+            state, parts, shownPart,
+            partsWithNew = partsWithNew,
+            onPart = { part = it },
             onRefresh = vm::refresh, onOpenVideo = onOpenVideo, onOpenChannel = onOpenChannel,
             onVideoShown = vm::lengthWanted,
-            more = more,
+            more = if (shownPart == FeedPart.Live) moreStreams else more,
+            about = more?.about,
             channel = selected?.let { url -> channels.firstOrNull { it.url == url } },
             onUnsubscribe = { channel ->
                 onSelect(null)
                 vm.unsubscribe(channel)
             },
-            onLoadMore = { selected?.let(vm::loadMoreVideos) },
+            onLoadMore = { selected?.let(if (shownPart == FeedPart.Live) vm::loadMoreStreams else vm::loadMoreVideos) },
             channelStrip = strip,
             modifier = m,
         )
@@ -690,26 +717,42 @@ private fun NewUploadsDot(ring: Color, modifier: Modifier = Modifier) {
     )
 }
 
+/** The parts of the feed, named as the tabs of YouTube's channel pages: one shows at a time. */
+internal enum class FeedPart { Videos, Shorts, Live }
+
 /**
- * The feed, newest first: its videos, or its Shorts (picked in the pill above, when there are
- * any), with the refresh progress and any errors at the top. [onVideoShown] hears of each
- * video as it comes on screen (to fill in its length). With a channel picked, [more] is its
- * Videos tab: the end of its videos coming on screen loads more of them ([onLoadMore]).
+ * [items], newest first, by the part of the feed they're in, for the parts there are: Videos
+ * always; Shorts when there are any; Live when there are streams, or [withLive] (the channel
+ * picked has a Live tab, which may not have loaded yet).
+ */
+internal fun feedParts(items: List<VideoItem>, withLive: Boolean): Map<FeedPart, List<VideoItem>> {
+    val by = items.groupBy { if (it.isShort) FeedPart.Shorts else if (it.isStream) FeedPart.Live else FeedPart.Videos }
+    return FeedPart.entries.filter { it == FeedPart.Videos || it in by || (it == FeedPart.Live && withLive) }.associateWith { by[it].orEmpty() }
+}
+
+/**
+ * The feed, newest first: its videos, or its Shorts or live streams ([part], picked in the pill
+ * above, when there are any), with the refresh progress and any errors at the top.
+ * [onVideoShown] hears of each video as it comes on screen (to fill in its length). With a
+ * channel picked, [more] is its Videos or Live tab, as [part] is: the end of the list coming on
+ * screen loads more of it ([onLoadMore]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FeedGrid(
     state: FeedUiState,
-    videos: List<VideoItem>,
-    shorts: List<VideoItem>,
-    showShorts: Boolean,
-    onShowShorts: (Boolean) -> Unit,
+    parts: Map<FeedPart, List<VideoItem>>,
+    part: FeedPart,
+    /** Those with a new upload you haven't looked at: a dot on the pill. */
+    partsWithNew: Set<FeedPart>,
+    onPart: (FeedPart) -> Unit,
     onRefresh: () -> Unit,
     onOpenVideo: OpenVideo,
     onOpenChannel: (Channel) -> Unit,
     onVideoShown: (VideoItem) -> Unit,
     more: ChannelVideos?,
-    /** The picked channel, for the header above its videos. */
+    /** The picked channel, and what's known about it, for the header above its videos. */
+    about: ChannelAbout?,
     channel: Channel?,
     onUnsubscribe: (Channel) -> Unit,
     onLoadMore: () -> Unit,
@@ -718,28 +761,30 @@ private fun FeedGrid(
     modifier: Modifier,
 ) {
     val bars = LocalBars.current
-    // The picked channel and the Videos / Shorts pill stay in place above the list, below the
+    // The picked channel and the Videos / Shorts / Live pill stay in place above the list, below the
     // top bar: the list scrolls under them no further, so the bar stays clear.
-    val above = channel != null || shorts.isNotEmpty()
+    val above = channel != null || parts.size > 1
     RefreshBox(isRefreshing = state.refreshing, onRefresh = onRefresh, modifier = modifier) {
         Column(Modifier.fillMaxSize()) {
             if (above) Spacer(Modifier.height(bars.top))
-            channel?.let { PickedChannelHeader(it, more?.about, onOpenChannel, onUnsubscribe, Modifier.padding(horizontal = 16.dp)) }
-            if (shorts.isNotEmpty()) VideosOrShorts(showShorts, onShowShorts, Modifier.padding(horizontal = 16.dp))
+            channel?.let { PickedChannelHeader(it, about, onOpenChannel, onUnsubscribe, Modifier.padding(horizontal = 16.dp)) }
+            if (parts.size > 1) FeedParts(parts.keys.toList(), part, partsWithNew, onPart, Modifier.padding(horizontal = 16.dp))
             CompositionLocalProvider(LocalBars provides if (above) bars.copy(top = 0.dp, cover = null) else bars) {
-                FeedList(state, videos, shorts, showShorts, onOpenVideo, onOpenChannel, onVideoShown, more, onLoadMore, channelStrip, Modifier.weight(1f))
+                // Each part from its top, rather than where the one before was scrolled to.
+                key(part) {
+                    FeedList(state, parts[part].orEmpty(), part, onOpenVideo, onOpenChannel, onVideoShown, more, onLoadMore, channelStrip, Modifier.weight(1f))
+                }
             }
         }
     }
 }
 
-/** The feed's videos, or its Shorts, with the refresh's progress and errors at the top. */
+/** The feed's videos, or its Shorts or streams ([part]), with the refresh's progress and errors at the top. */
 @Composable
 private fun FeedList(
     state: FeedUiState,
     videos: List<VideoItem>,
-    shorts: List<VideoItem>,
-    showShorts: Boolean,
+    part: FeedPart,
     onOpenVideo: OpenVideo,
     onOpenChannel: (Channel) -> Unit,
     onVideoShown: (VideoItem) -> Unit,
@@ -748,11 +793,11 @@ private fun FeedList(
     channelStrip: (@Composable () -> Unit)?,
     modifier: Modifier,
 ) {
-    if (showShorts) {
+    if (part == FeedPart.Shorts) {
         ShortsGrid(modifier) {
             channelStrip?.let { strip -> fullWidthItem(key = "channels") { strip() } }
             feedStatus(state)
-            shortItems(shorts, onClick = onOpenVideo)
+            shortItems(videos, onClick = onOpenVideo)
         }
     } else {
         VideoGrid(modifier) {
@@ -764,7 +809,7 @@ private fun FeedList(
                 onChannelClick = onOpenChannel,
                 onShown = onVideoShown,
             )
-            // Until all of the picked channel's Videos tab is loaded.
+            // Until all of the picked channel's tab is loaded.
             if (more != null && (more.hasMore || more.loading || more.error != null)) {
                 loadMoreItem(more.loading, more.error, loaded = more.videos.size, onLoadMore)
             }
@@ -872,17 +917,20 @@ private fun LazyGridScope.feedStatus(state: FeedUiState) {
 }
 
 /**
- * Videos or Shorts: the feed shows one or the other, so Shorts don't crowd out the rest. A
- * glass pill like the Analytics tab's parts, in its colours.
+ * Videos, Shorts or Live: the feed shows one of them, so the others don't crowd it out. A glass
+ * pill like the Analytics tab's parts, in its colours. A dot marks those [withNew] uploads.
  */
 @Composable
-private fun VideosOrShorts(showShorts: Boolean, onShowShorts: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+private fun FeedParts(parts: List<FeedPart>, selected: FeedPart, withNew: Set<FeedPart>, onSelect: (FeedPart) -> Unit, modifier: Modifier = Modifier) {
     CompositionLocalProvider(LocalAnalytics provides analyticsColors()) {
         PillTabs(
-            options = listOf(false, true),
-            selected = showShorts,
-            onSelect = onShowShorts,
-            label = { shorts -> if (shorts) "Shorts" else "Videos" },
+            options = parts,
+            selected = selected,
+            onSelect = onSelect,
+            label = { it.name },
+            badge = { p ->
+                if (p in withNew) NewUploadsDot(ring = Color.Transparent, Modifier.semantics { contentDescription = "New uploads" })
+            },
             modifier = modifier.padding(vertical = 4.dp),
         )
     }

@@ -49,11 +49,14 @@ data class WatchSpan(
  * every few seconds, so a crash loses at most those seconds (it's added when the app next
  * starts). Kept for [KEEP_DAYS]. Removing a video from the history removes its stretches
  * ([remove]), clearing the history clears them all ([clear]).
+ *
+ * A log that's there but can't be read (an I/O error) isn't taken for an empty one: it's only
+ * added to, never written again whole, until it reads.
  */
-class WatchLogStore private constructor(context: Context) {
+class WatchLogStore internal constructor(dir: File) {
 
-    private val file = File(context.filesDir, "watch_log.jsonl")
-    private val playing = File(context.filesDir, "watch_span.json")
+    private val file = File(dir, "watch_log.jsonl")
+    private val playing = File(dir, "watch_span.json")
 
     /** One change at a time, in the order they come; the files are read first. */
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
@@ -64,8 +67,17 @@ class WatchLogStore private constructor(context: Context) {
     /** Whether the files have been read: until then [spans] is empty, not "nothing watched". */
     private val loaded = MutableStateFlow(false)
 
+    /** Whether the log on the disk is in [spans]: not while it can't be read. Set by [io] only. */
+    @Volatile
+    var isRead = false
+        private set
+
+    /** The stretch that was playing when the app was closed, until it's in the log. */
+    private var recovered: WatchSpan? = null
+
     init {
         io.launch {
+            recovered = runCatching { spanFromJson(playing.readText()) }.getOrNull()
             load()
             loaded.value = true
         }
@@ -78,6 +90,7 @@ class WatchLogStore private constructor(context: Context) {
     /** A stretch has ended (shorter than [MIN_SPAN_MS] is left out: a quick seek, a stutter). */
     fun add(span: WatchSpan) {
         io.launch {
+            if (!isRead) load()
             playing.delete()
             if (span.playedMs < MIN_SPAN_MS) return@launch
             try {
@@ -103,9 +116,10 @@ class WatchLogStore private constructor(context: Context) {
     /** Takes out [videoId]'s stretches (it was removed from the history). */
     fun remove(videoId: String) {
         io.launch {
+            if (!isRead) load()
             if (_spans.value.none { it.videoId == videoId }) return@launch
             _spans.update { spans -> spans.filterNot { it.videoId == videoId } }
-            rewrite(_spans.value)
+            if (isRead) rewrite(_spans.value)
         }
     }
 
@@ -113,47 +127,42 @@ class WatchLogStore private constructor(context: Context) {
     fun clear() {
         io.launch {
             _spans.value = emptyList()
-            file.delete()
+            recovered = null
             playing.delete()
+            if (file.delete() || !file.exists()) isRead = true // there's nothing to read anymore
         }
     }
 
     private fun load() {
-        val read = try {
-            file.readLines().mapNotNull(::spanFromJson) // a line cut short by a crash is skipped
-        } catch (_: IOException) {
-            emptyList() // nothing watched yet
+        val lines = try {
+            file.readOrNull()?.let { String(it).lines() }.orEmpty() // none: nothing watched yet
+        } catch (e: IOException) {
+            Log.w(TAG, "Load failed", e)
+            return
         }
+        val read = lines.mapNotNull(::spanFromJson) // a line cut short by a crash is skipped
         // The one that was playing when the app was closed, as far as it got (unless it got
         // into the log already: closed again before its checkpoint was deleted).
-        val recovered = runCatching { spanFromJson(playing.readText()) }.getOrNull()
+        val recovered = recovered
             ?.takeIf { r -> r.playedMs >= MIN_SPAN_MS && read.none { it.videoId == r.videoId && it.startedAt == r.startedAt } }
         val now = System.currentTimeMillis()
         val kept = (read + listOfNotNull(recovered)).filter { now - it.startedAt <= KEEP_DAYS * DAY_MS }
         // Also when as many old ones went as one came back: the count alone wouldn't tell.
         val saved = if (recovered != null || kept.size != read.size) rewrite(kept) else true
         if (saved) playing.delete() // else it's recovered again next time
-        _spans.value = kept
+        // Those added while it couldn't be read are in it, unless adding them failed.
+        _spans.update { added -> (kept + added).distinct() }
+        this.recovered = null
+        isRead = true
     }
 
-    /**
-     * The whole file again, written next to it, onto the disk, and then put in its place: it's
-     * never half-written, nor empty after a power cut. Whether that worked.
-     */
-    private fun rewrite(spans: List<WatchSpan>): Boolean {
-        val next = File(file.path + ".new")
-        return try {
-            FileOutputStream(next).use { out ->
-                out.write(spans.joinToString("") { it.toJson() + "\n" }.toByteArray())
-                out.fd.sync()
-            }
-            if (!next.renameTo(file)) throw IOException("couldn't replace ${file.name}")
-            true
-        } catch (e: IOException) {
-            Log.w(TAG, "Save failed", e)
-            next.delete()
-            false
-        }
+    /** The whole file again ([replaceWith]). Whether that worked. */
+    private fun rewrite(spans: List<WatchSpan>): Boolean = try {
+        file.replaceWith(spans.joinToString("") { it.toJson() + "\n" }.toByteArray())
+        true
+    } catch (e: IOException) {
+        Log.w(TAG, "Save failed", e)
+        false
     }
 
     companion object {
@@ -166,7 +175,7 @@ class WatchLogStore private constructor(context: Context) {
 
         fun get(context: Context): WatchLogStore =
             instance ?: synchronized(this) {
-                instance ?: WatchLogStore(context.applicationContext).also { instance = it }
+                instance ?: WatchLogStore(context.applicationContext.filesDir).also { instance = it }
             }
     }
 }

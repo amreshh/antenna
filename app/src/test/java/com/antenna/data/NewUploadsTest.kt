@@ -17,20 +17,62 @@ class NewUploadsTest {
     private fun upload(n: Int, channel: String, daysAgo: Double) =
         video(n, channel = channel, uploadedAtMs = NOW - (daysAgo * DAY_MS).toLong())
 
+    /** The channel opened with these in the feed. */
+    private fun opened(channel: String, vararg uploads: VideoItem) =
+        mapOf(channelUrl(channel) to SeenChannel(emptySet()).plus(uploads.toList(), NOW))
+
     @Test
     fun `a channel with an upload from the last week is new until it's opened`() {
         val feed = listOf(upload(1, "a", daysAgo = 1.0), upload(2, "b", daysAgo = 3.0), upload(3, "c", daysAgo = 30.0))
         assertEquals(setOf(channelUrl("a"), channelUrl("b")), channelsWithNewUploads(feed, emptyMap(), NOW))
         // Opened when it had video 1 in the feed: seen.
-        val seen = mapOf(channelUrl("a") to setOf(id(1)))
+        val seen = opened("a", upload(1, "a", daysAgo = 1.0))
         assertEquals(setOf(channelUrl("b")), channelsWithNewUploads(feed, seen, NOW))
     }
 
     @Test
     fun `an upload that came after the channel was opened makes it new again`() {
-        val seen = mapOf(channelUrl("a") to setOf(id(1)))
+        val seen = opened("a", upload(1, "a", daysAgo = 1.0))
         val feed = listOf(upload(4, "a", daysAgo = 0.1), upload(1, "a", daysAgo = 1.0))
         assertEquals(setOf(channelUrl("a")), channelsWithNewUploads(feed, seen, NOW))
+    }
+
+    @Test
+    fun `an upload that's gone from the feed for a while isn't new when it's back`() {
+        val short = upload(5, "a", daysAgo = 0.5)
+        val video = upload(1, "a", daysAgo = 1.0)
+        // Opened with both, then refreshed while open, from the Videos tab (no Shorts), its times rough.
+        val seen = opened("a", short, video).mapValues { it.value.plus(listOf(video.copy(uploadedAtMs = NOW - 2 * DAY_MS)), NOW) }
+        assertEquals(emptySet<String>(), channelsWithNewUploads(listOf(short, video), seen, NOW))
+    }
+
+    @Test
+    fun `an older upload that turns up later isn't new`() {
+        val seen = opened("a", upload(1, "a", daysAgo = 1.0), upload(2, "a", daysAgo = 2.0))
+        val feed = listOf(upload(1, "a", daysAgo = 1.0), upload(3, "a", daysAgo = 3.0)) // 2 was deleted
+        assertEquals(emptySet<String>(), channelsWithNewUploads(feed, seen, NOW))
+    }
+
+    @Test
+    fun `a stream seen before it was on isn't new once it ends, and doesn't hide what came before that`() {
+        val seen = opened("a", upload(1, "a", daysAgo = 5.0), upload(2, "a", daysAgo = -1.0)) // to come
+        val ended = upload(2, "a", daysAgo = 0.1)
+        assertEquals(emptySet<String>(), channelsWithNewUploads(listOf(ended), seen, NOW))
+        assertEquals(listOf(upload(3, "a", daysAgo = 2.0)), newUploads(listOf(ended, upload(3, "a", daysAgo = 2.0)), seen, NOW))
+    }
+
+    @Test
+    fun `an upload you've watched isn't new`() {
+        val feed = listOf(upload(1, "a", daysAgo = 1.0), upload(2, "b", daysAgo = 1.0))
+        assertEquals(setOf(channelUrl("b")), channelsWithNewUploads(feed, emptyMap(), NOW, watched = setOf(id(1))))
+    }
+
+    @Test
+    fun `opened in an older version, which kept only the ids`() {
+        val seen = mapOf(channelUrl("a") to SeenChannel(setOf(id(1))))
+        val feed = listOf(upload(1, "a", daysAgo = 1.0))
+        assertEquals(emptySet<String>(), channelsWithNewUploads(feed, seen, NOW))
+        assertEquals(setOf(channelUrl("a")), channelsWithNewUploads(feed + upload(2, "a", daysAgo = 0.5), seen, NOW))
     }
 
     @Test

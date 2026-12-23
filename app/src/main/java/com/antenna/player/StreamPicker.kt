@@ -26,6 +26,22 @@ import org.schabi.newpipe.extractor.stream.StreamType
 import org.schabi.newpipe.extractor.stream.VideoStream
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+
+/** YouTube's qualities. */
+private val QUALITIES = listOf(144, 240, 360, 480, 720, 1080, 1440, 2160, 4320)
+
+/**
+ * The quality of a video [width] × [height], as YouTube labels it: by the 16:9 picture it fits
+ * in, whichever way up. 1920×1080 is 1080p, and so are a vertical 1080×1920, a 4:3 1440×1080
+ * and an ultrawide 1920×804: the shorter side alone would make that one 804p, and take an
+ * ultrawide 1440p (2560×1072) for less than 1080p. Sizes are rounded (854×358 is 480p), so one
+ * next to YouTube's own is taken for it.
+ */
+internal fun qualityOf(width: Int, height: Int): Int {
+    val fits = maxOf(minOf(width, height), (maxOf(width, height) * 9 + 8) / 16)
+    return QUALITIES.firstOrNull { abs(fits - it) * 50 <= it } ?: fits // within 2%
+}
 
 /**
  * Turns a StreamInfo into something ExoPlayer can play.
@@ -36,7 +52,7 @@ import java.util.concurrent.ConcurrentHashMap
  * YouTube serves its best qualities as separate video-only and audio-only files,
  * so we pick one of each and play them together with a MergingMediaSource.
  *
- * Quality means the shorter side, like YouTube's labels: a vertical 1080×1920 video is 1080p.
+ * Quality means what YouTube's labels mean ([qualityOf]).
  */
 @OptIn(UnstableApi::class)
 object StreamPicker {
@@ -72,7 +88,7 @@ object StreamPicker {
         // Only streams in a codec this device has a decoder for (one it hasn't would play as
         // audio only), the best of them by [order].
         val candidates = info.videoOnlyStreams
-            .filter { it.isPlayable() && it.shortSide in 1..maxOf(maxHeight, preferred ?: 0) }
+            .filter { it.isPlayable() && it.pictureQuality in 1..maxOf(maxHeight, preferred ?: 0) }
             .map { it to it.option(decodingOf(context, it)) }
             .filter { (_, option) -> option.decoding != Decoding.NONE }
         val best = candidates.minWithOrNull(compareBy(order(preferred)) { it.second })
@@ -98,7 +114,7 @@ object StreamPicker {
         // Fallback: a muxed (video+audio in one file) stream, usually 360p
         val muxed = info.videoStreams
             .filter { it.isPlayable() }
-            .maxByOrNull { it.shortSide }
+            .maxByOrNull { it.pictureQuality }
         return when {
             muxed != null -> source(muxed)
             // No files at all (a stream not processed yet), but a live manifest
@@ -126,8 +142,8 @@ object StreamPicker {
     fun qualities(context: Context, info: StreamInfo): List<Int> {
         if (playsHls(info)) return emptyList()
         return menuQualities(
-            separate = info.videoOnlyStreams.filter { it.isPlayable() }.map { it.shortSide to decodingOf(context, it) },
-            muxed = info.videoStreams.filter { it.isPlayable() }.map { it.shortSide },
+            separate = info.videoOnlyStreams.filter { it.isPlayable() }.map { it.pictureQuality to decodingOf(context, it) },
+            muxed = info.videoStreams.filter { it.isPlayable() }.map { it.pictureQuality },
         )
     }
 
@@ -140,13 +156,13 @@ object StreamPicker {
     internal fun menuQualities(separate: List<Pair<Int, Decoding>>, muxed: List<Int>): List<Int> {
         val decodable = separate.filter { (_, decoding) -> decoding != Decoding.NONE }
         val supported = decodable.filter { (_, decoding) -> decoding != Decoding.UNSUPPORTED }
-        return supported.ifEmpty { decodable }.map { (side, _) -> side }.ifEmpty { muxed }
+        return supported.ifEmpty { decodable }.map { (quality, _) -> quality }.ifEmpty { muxed }
             .filter { it > 0 }.distinct().sortedDescending()
     }
 
     /** A video stream as [order] weighs it. */
     internal data class Option(
-        val shortSide: Int,
+        val quality: Int,
         val fps: Int,
         val decoding: Decoding,
         /** How much data it takes, from what YouTube says; null if it doesn't. */
@@ -155,7 +171,7 @@ object StreamPicker {
     )
 
     private fun VideoStream.option(decoding: Decoding) = Option(
-        shortSide = shortSide,
+        quality = pictureQuality,
         fps = fps,
         decoding = decoding,
         bitsPerSecond = itagItem?.let { bitsPerSecond(it.contentLength, it.approxDurationMs, it.averageBitrate) },
@@ -171,9 +187,9 @@ object StreamPicker {
      * rather than by codec.
      */
     internal fun order(preferred: Int?): Comparator<Option> =
-        compareBy<Option> { if (it.shortSide == preferred) 0 else 1 }
+        compareBy<Option> { if (it.quality == preferred) 0 else 1 }
             .thenBy { it.decoding.ordinal }
-            .thenByDescending { it.shortSide }
+            .thenByDescending { it.quality }
             .thenByDescending { it.fps }
             .thenBy { it.bitsPerSecond ?: Long.MAX_VALUE }
             .thenBy { codecRank(it.codec) }
@@ -195,9 +211,9 @@ object StreamPicker {
      */
     private fun logChoice(picked: Option, options: List<Option>) {
         val same = options
-            .filter { it.shortSide == picked.shortSide && it.fps == picked.fps }
+            .filter { it.quality == picked.quality && it.fps == picked.fps }
             .joinToString { "${it.codec} (${it.decoding.name.lowercase()}) ${mbps(it.bitsPerSecond)}" }
-        Log.d(TAG, "Playing ${picked.shortSide}p${picked.fps} ${picked.codec} at ${mbps(picked.bitsPerSecond)}; at this quality: $same")
+        Log.d(TAG, "Playing ${picked.quality}p${picked.fps} ${picked.codec} at ${mbps(picked.bitsPerSecond)}; at this quality: $same")
     }
 
     private fun mbps(bitsPerSecond: Long?) =
@@ -214,9 +230,9 @@ object StreamPicker {
         else -> 3
     }
 
-    /** The shorter side: 1080 for both 1920×1080 and a vertical 1080×1920. */
-    val VideoStream.shortSide: Int
-        get() = if (width > 0 && height > 0) minOf(width, height) else height
+    /** Not its getQuality(), which is YouTube's name for it ("hd1080"). */
+    private val VideoStream.pictureQuality: Int
+        get() = if (width > 0 && height > 0) qualityOf(width, height) else height
 
     private fun Stream.isPlayable() =
         isUrl && deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && content.isNotEmpty()

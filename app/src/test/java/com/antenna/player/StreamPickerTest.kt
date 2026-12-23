@@ -109,4 +109,20 @@ class StreamPickerTest {
         assertEquals(2_500_000L, StreamPicker.bitsPerSecond(contentLength = 0, durationMs = 600_000, averageBitrate = 2_500_000))
         assertNull(StreamPicker.bitsPerSecond(contentLength = 0, durationMs = 0, averageBitrate = 0))
     }
+
+    @Test
+    fun `quality is by the 16 to 9 picture a video fits in, as YouTube labels it`() {
+        assertEquals(1080, qualityOf(1920, 1080))
+        assertEquals(1080, qualityOf(1080, 1920)) // vertical
+        assertEquals(1080, qualityOf(1440, 1080)) // 4:3
+        assertEquals(1080, qualityOf(1920, 804)) // ultrawide
+        assertEquals(1440, qualityOf(2560, 1072)) // over a 1080p limit, though it's 1072 high
+        assertEquals(1080, qualityOf(1920, 960))
+        assertEquals(720, qualityOf(1280, 536))
+        assertEquals(480, qualityOf(854, 480))
+        assertEquals(480, qualityOf(852, 356))
+        assertEquals(240, qualityOf(426, 178))
+        assertEquals(144, qualityOf(256, 144))
+        assertEquals(608, qualityOf(608, 1080)) // none of YouTube's: as it is
+    }
 }
