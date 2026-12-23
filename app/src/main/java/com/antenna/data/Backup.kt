@@ -2,9 +2,7 @@ package com.antenna.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.util.AtomicFile
 import android.util.Log
-import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -65,6 +63,8 @@ object Backup {
 
     /** Where a backup to restore waits for the app to start again, in its files. */
     private const val STAGED = "restore"
+
+    /** In it once it's whole: the names of the files the backup has. */
     private const val READY = "ready"
 
     private const val TAG = "Backup"
@@ -85,6 +85,9 @@ object Backup {
         val log = WatchLogStore.get(context)
         history.awaitLoaded()
         log.awaitLoaded()
+        // Not a backup without them, taken for all there is.
+        if (!history.isRead) throw IOException("the watch history can't be read")
+        if (!log.isRead) throw IOException("the watch log can't be read")
         val entries = history.entries.value
         val files = linkedMapOf(
             HISTORY to encodeHistory(entries).toByteArray(),
@@ -248,47 +251,104 @@ object Backup {
      * reads what it replaces: start it again after this.
      */
     fun stage(context: Context, backup: Contents) {
-        val dir = File(context.filesDir, STAGED)
+        stage(File(context.filesDir, STAGED), backup)
+    }
+
+    internal fun stage(dir: File, backup: Contents) {
+        drop(dir)
+        try {
+            val files = File(dir, FILES_DIR)
+            if (!files.mkdirs()) throw IOException("Couldn't make ${files.path}")
+            backup.files.forEach { (name, bytes) -> File(files, name).writeSynced(bytes) }
+            File(dir, SETTINGS).writeSynced(encodePrefs(backup.prefs).toString().toByteArray())
+            File(dir, READY).writeSynced(backup.files.keys.joinToString("\n").toByteArray()) // last: what's put aside is whole
+        } catch (e: IOException) {
+            drop(dir) // no room for it, say: not to take up what there is
+            throw e
+        }
+    }
+
+    /** Deletes what's put aside, [READY] first: cut short, what's left isn't taken for whole. */
+    private fun drop(dir: File) {
+        File(dir, READY).delete()
         dir.deleteRecursively()
-        val files = File(dir, FILES_DIR)
-        if (!files.mkdirs()) throw IOException("Couldn't make ${files.path}")
-        backup.files.forEach { (name, bytes) -> File(files, name).writeBytes(bytes) }
-        File(dir, SETTINGS).writeText(encodePrefs(backup.prefs).toString())
-        File(dir, READY).writeText("") // last: what's put aside is whole
     }
 
     /**
      * Restores the backup put aside by [stage], if there is one: called first as the app
      * starts, before anything reads what it replaces. What the backup has takes the place of
      * what's there, and what it doesn't have goes: it wasn't there when it was made. The
-     * feed's cache goes too, made from the subscriptions it replaces. Cut short, it's done
-     * again as the app next starts.
+     * feed's cache goes too, made from the subscriptions it replaces. Cut short, or without
+     * room to write it, it goes on as the app next starts. Returns what to tell you about it:
+     * null when there's nothing to say.
      */
-    fun applyStaged(context: Context) {
-        val dir = File(context.filesDir, STAGED)
-        if (!dir.exists()) return
-        if (File(dir, READY).isFile) {
-            try {
-                val prefs = decodePrefs(JSONObject(File(dir, SETTINGS).readText()))
-                // Written now, not in the background: what's put aside goes once this is done.
-                PREFS.forEach { name ->
-                    context.getSharedPreferences(name, Context.MODE_PRIVATE).edit(commit = true) {
-                        clear()
-                        prefs[name]?.forEach { (key, value) -> putValue(key, value) }
-                    }
-                }
-                context.getSharedPreferences("feed_failures", Context.MODE_PRIVATE).edit(commit = true) { clear() }
-                AtomicFile(File(context.cacheDir, "feed.json")).delete()
-                FILES.forEach { name ->
-                    val target = AtomicFile(File(context.filesDir, name))
-                    val staged = File(dir, FILES_DIR + name)
-                    if (staged.isFile) target.writeBytes(staged.readBytes()) else target.delete()
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Couldn't restore the backup", e)
-            }
+    fun applyStaged(context: Context): String? {
+        val restored = restore(File(context.filesDir, STAGED), context.filesDir) { prefs ->
+            PREFS.forEach { savePrefs(context, it, prefs[it].orEmpty()) }
+            savePrefs(context, "feed_failures", emptyMap())
+            File(context.cacheDir, "feed.json").delete()
         }
-        dir.deleteRecursively() // or, put aside only in part, it's dropped
+        return when (restored) {
+            null, Restored.WHOLE -> null
+            Restored.IN_PART -> "Only part of your backup is restored: this device may be out of space. Antenna tries the rest when it next starts."
+            Restored.UNREADABLE -> "Couldn't restore your backup: it can't be read."
+        }
+    }
+
+    /** How [restore] went. */
+    internal enum class Restored {
+        WHOLE,
+
+        /** Something couldn't be written: the rest waits for the next try. */
+        IN_PART,
+
+        /** What was put aside can't be read, and never will be: it's dropped. */
+        UNREADABLE,
+    }
+
+    /**
+     * Restores what's put aside in [dir], if anything is, to [filesDir] and with [saveSettings],
+     * which throws an IOException when it can't. What's done leaves [dir], so trying again does
+     * only the rest, and doesn't undo what changed since. The files are moved, which takes no room.
+     */
+    internal fun restore(dir: File, filesDir: File, saveSettings: (Map<String, Map<String, Any>>) -> Unit): Restored? {
+        if (!dir.exists()) return null
+        val ready = File(dir, READY)
+        if (!ready.isFile) { // put aside only in part
+            drop(dir)
+            return null
+        }
+        try {
+            val settings = File(dir, SETTINGS)
+            settings.readOrNull()?.let {
+                saveSettings(decodePrefs(JSONObject(String(it))))
+                settings.delete()
+            }
+            val inBackup = ready.readLines()
+            FILES.forEach { name ->
+                val staged = File(dir, FILES_DIR + name)
+                val target = File(filesDir, name)
+                if (staged.isFile) staged.moveOver(target)
+                else if (name !in inBackup) target.delete() // else it was moved the last time
+            }
+        } catch (e: IOException) {
+            Log.w(TAG, "Couldn't restore all of the backup", e)
+            return Restored.IN_PART
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't restore the backup", e)
+            drop(dir)
+            return Restored.UNREADABLE
+        }
+        drop(dir)
+        return Restored.WHOLE
+    }
+
+    /** Replaces what's in the SharedPreferences [name]: written when it returns, or an IOException. */
+    private fun savePrefs(context: Context, name: String, values: Map<String, Any>) {
+        val editor = context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear()
+        values.forEach { (key, value) -> editor.putValue(key, value) }
+        // Not KTX's edit(commit = true): it doesn't say when it couldn't be written.
+        if (!editor.commit()) throw IOException("Couldn't save the settings in $name")
     }
 
     private fun SharedPreferences.Editor.putValue(key: String, value: Any) {
@@ -299,17 +359,6 @@ object Backup {
             is Float -> putFloat(key, value)
             is String -> putString(key, value)
             is Set<*> -> putStringSet(key, value.filterIsInstance<String>().toSet())
-        }
-    }
-
-    private fun AtomicFile.writeBytes(bytes: ByteArray) {
-        val out = startWrite()
-        try {
-            out.write(bytes)
-            finishWrite(out)
-        } catch (e: IOException) {
-            failWrite(out)
-            throw e
         }
     }
 }

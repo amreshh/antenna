@@ -63,6 +63,12 @@ data class VideoItem(
      * history's Up next lists, say): by the time those are shown, the stream may have ended.
      */
     val isLive: Boolean = false,
+    /**
+     * A live stream: on now, coming up or past. Lists that word its time as "Streamed 5 days
+     * ago" tell, and a channel's Live tab, which has nothing else; the RSS feed doesn't
+     * ([withStreams]).
+     */
+    val isStream: Boolean = false,
 ) : YouTubeItem {
     /**
      * A YouTube Short. The Subscriptions feed (channels' RSS) and a channel's Shorts tab link
@@ -206,7 +212,13 @@ object YouTubeRepository {
                 when (item) {
                     is StreamInfoItem -> item.toVideoItem(fallbackUploader = channel.name)
                         .copy(channelUrl = channel.url, channelAvatarUrl = channel.avatarUrl)
-                        .let { if (tab == ChannelTab.Shorts) it.asShort() else it }
+                        .let {
+                            when (tab) {
+                                ChannelTab.Shorts -> it.asShort()
+                                ChannelTab.Live -> it.copy(isStream = true)
+                                else -> it
+                            }
+                        }
                     is PlaylistInfoItem -> item.toPlaylistItem(owner = channel)
                     else -> null
                 }
@@ -395,6 +407,8 @@ fun StreamInfoItem.toVideoItem(fallbackUploader: String = ""): VideoItem = Video
     // YouTube's "Members only" badge (also on "Members first" videos)
     membersOnly = contentAvailability == ContentAvailability.MEMBERSHIP,
     isLive = streamType == StreamType.LIVE_STREAM || streamType == StreamType.AUDIO_LIVE_STREAM,
+    isStream = streamType == StreamType.LIVE_STREAM || streamType == StreamType.AUDIO_LIVE_STREAM ||
+        textualUploadDate.orEmpty().startsWith(STREAMED, ignoreCase = true),
 )
 
 /** The video currently being played, in the same shape as list items. */
@@ -433,10 +447,18 @@ fun formatDuration(totalSeconds: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
-/** "3 hours ago", "2 weeks ago", "17 years ago": when a video came out, the way YouTube says it ([timeAgo]). */
+/** How YouTube words a past stream's time: "Streamed 5 days ago". */
+private const val STREAMED = "Streamed"
+
+/**
+ * "3 hours ago", "2 weeks ago", "17 years ago": when a video came out, the way YouTube says it
+ * ([timeAgo]); of a past live stream, "Streamed 3 hours ago". One that's on or coming up has no
+ * length yet, and hasn't been streamed.
+ */
 fun VideoItem.ageLabel(now: Long = System.currentTimeMillis()): String = when {
-    uploadedAtMs > 0 -> timeAgo(now - uploadedAtMs)
-    else -> uploadedText.orEmpty()
+    uploadedAtMs <= 0 -> uploadedText.orEmpty()
+    isStream && !isLive && durationSeconds > 0 && uploadedAtMs <= now -> "$STREAMED ${timeAgo(now - uploadedAtMs)}"
+    else -> timeAgo(now - uploadedAtMs)
 }
 
 /**

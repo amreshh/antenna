@@ -72,6 +72,8 @@ android {
     buildFeatures {
         compose = true
     }
+    // android.util.Log and the like do nothing in the unit tests, rather than throw.
+    testOptions.unitTests.isReturnDefaultValues = true
     packaging {
         resources {
             excludes += setOf(
@@ -130,6 +132,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // Android's org.json is only a stub in JVM tests: the real one, for the files' format.
     testImplementation("org.json:json:20261213")
+    // Stands in for Android's main thread, for the view models.
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
 }
 
 /**

@@ -1,7 +1,6 @@
 package com.antenna.data
 
 import android.content.Context
-import android.util.AtomicFile
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,8 +19,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeStreamLinkHandlerFactory
 import java.io.File
-import java.io.FileNotFoundException
-import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -93,12 +90,16 @@ internal fun WatchEntry.withSkip(skip: SkippedSegment): WatchEntry {
  * While a video plays its position is recorded every few seconds, but written at most every
  * [SAVE_DELAY_MS]; the up next lists only when they changed. Removing or clearing history,
  * and [flush] (the player calls it when it goes to the background), write right away.
- * Writes go through [AtomicFile] one at a time, so a file is never half-written.
+ * Writes go one at a time, and replace a file whole ([replaceWith]), so it's never half-written.
+ *
+ * A history that's there but can't be read (an I/O error) isn't taken for an empty one: nothing
+ * is written over it. It's tried again before each save, and merged in once it reads; if it
+ * never does, it's kept aside.
  */
-class WatchHistoryStore private constructor(context: Context) {
+class WatchHistoryStore internal constructor(dir: File) {
 
-    private val file = AtomicFile(File(context.filesDir, "watch_history.json"))
-    private val relatedFile = AtomicFile(File(context.filesDir, "watch_related.json"))
+    private val file = File(dir, "watch_history.json")
+    private val relatedFile = File(dir, "watch_related.json")
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writeLock = Mutex()
     private var pendingSave: Job? = null
@@ -115,7 +116,14 @@ class WatchHistoryStore private constructor(context: Context) {
     /** The up next lists changed since they were last written. */
     private val relatedChanged = AtomicBoolean(false)
 
-    // Removals before the history finished loading, to apply to it then (guarded by this).
+    /** Whether the history on the disk is in [entries]: not while it can't be read. Set guarded by this. */
+    @Volatile
+    var isRead = false
+        private set
+
+    private var failedReads = 0
+
+    // Removals before the history was read, to apply to it then (guarded by this).
     private val removedEarly = HashSet<String>()
     private var clearedEarly = false
 
@@ -185,7 +193,7 @@ class WatchHistoryStore private constructor(context: Context) {
     fun remove(url: String) {
         val id = videoIdOf(url) ?: return
         synchronized(this) {
-            if (!_loaded.value) removedEarly += id
+            if (!isRead) removedEarly += id
             _entries.update { it - id }
         }
         relatedChanged.set(true)
@@ -194,7 +202,7 @@ class WatchHistoryStore private constructor(context: Context) {
 
     fun clear() {
         synchronized(this) {
-            if (!_loaded.value) clearedEarly = true
+            if (!isRead) clearedEarly = true
             _entries.value = emptyMap()
         }
         relatedChanged.set(true)
@@ -228,6 +236,7 @@ class WatchHistoryStore private constructor(context: Context) {
     private suspend fun write() {
         awaitLoaded() // never replace the files with a partial history
         writeLock.withLock {
+            if (!isRead && !read()) return // nor one that couldn't be read
             // Before taking the entries, so a list recorded meanwhile is written next time.
             val relatedToo = relatedChanged.getAndSet(false)
             val entries = _entries.value
@@ -236,49 +245,68 @@ class WatchHistoryStore private constructor(context: Context) {
         }
     }
 
-    private fun writeFile(target: AtomicFile, text: String): Boolean {
-        var out: FileOutputStream? = null
-        return try {
-            out = target.startWrite()
-            out.write(text.toByteArray())
-            target.finishWrite(out)
-            true
-        } catch (e: IOException) {
-            out?.let(target::failWrite)
-            Log.w(TAG, "Save failed", e)
-            false
-        }
+    private fun writeFile(target: File, text: String): Boolean = try {
+        target.replaceWith(text.toByteArray())
+        true
+    } catch (e: IOException) {
+        Log.w(TAG, "Save failed", e)
+        false
     }
 
-    private fun loadFromDisk() {
-        val decoded = readFiles()
+    private suspend fun loadFromDisk() {
+        for (wait in READ_AGAIN_MS) {
+            if (read()) break
+            delay(wait)
+        }
+        _loaded.value = true // even if it can't be read: the app works without, and tries again as it saves
+    }
+
+    /** Reads the files into [entries]. False when the history is there but can't be read, for now. */
+    private fun read(): Boolean {
+        val decoded = try {
+            readFiles()
+        } catch (e: IOException) {
+            Log.w(TAG, "Load failed", e)
+            failedReads++
+            // Cleared since: there's nothing in it to keep.
+            if (!synchronized(this) { clearedEarly } && (failedReads < MAX_READS || !setAside())) return false
+            DecodedHistory(emptyMap(), relatedInline = false)
+        }
         synchronized(this) {
             _entries.update { early ->
                 val disk = if (clearedEarly) emptyMap() else decoded.entries - removedEarly
                 trim(disk + early) // anything recorded since the app started is newer
             }
-            _loaded.value = true
+            isRead = true
         }
         // A history from before the up next lists had their own file: write it in two now.
         if (decoded.relatedInline) {
             relatedChanged.set(true)
             flush()
         }
+        return true
     }
 
+    /** Moves a history that never reads out of the way, so a new one can be saved. Whether that worked. */
+    private fun setAside(): Boolean = try {
+        file.moveOver(unreadable)
+        Log.w(TAG, "History unreadable, kept as ${unreadable.name}")
+        true
+    } catch (e: IOException) {
+        Log.w(TAG, "Couldn't set the unreadable history aside", e)
+        false
+    }
+
+    private val unreadable get() = File(file.path + ".unreadable")
+
+    /** The history on the disk: empty when there's none yet, an IOException when it can't be read. */
     private fun readFiles(): DecodedHistory {
-        val history = try {
-            String(file.readFully())
-        } catch (_: FileNotFoundException) {
-            return DecodedHistory(emptyMap(), relatedInline = false) // nothing watched yet
-        } catch (e: IOException) {
-            Log.w(TAG, "Load failed", e)
-            return DecodedHistory(emptyMap(), relatedInline = false)
-        }
+        val history = file.readOrNull()?.let { String(it) }
+            ?: return DecodedHistory(emptyMap(), relatedInline = false) // nothing watched yet
         val related = try {
-            String(relatedFile.readFully())
+            relatedFile.readOrNull()?.let { String(it) }
         } catch (_: IOException) {
-            null // none yet, or unreadable: the history still loads, without up next lists
+            null // the history still loads, without up next lists
         }
         return try {
             decodeHistory(history, related).also {
@@ -286,8 +314,8 @@ class WatchHistoryStore private constructor(context: Context) {
             }
         } catch (e: Exception) {
             // Not a history at all (damaged): keep a copy rather than overwrite it with a new one.
-            Log.w(TAG, "History unreadable, kept as ${file.baseFile.name}.unreadable", e)
-            runCatching { file.baseFile.copyTo(File(file.baseFile.path + ".unreadable"), overwrite = true) }
+            Log.w(TAG, "History damaged, kept as ${unreadable.name}", e)
+            runCatching { file.copyTo(unreadable, overwrite = true) }
                 .onFailure { Log.w(TAG, "Couldn't keep the copy", it) }
             DecodedHistory(emptyMap(), relatedInline = false)
         }
@@ -299,12 +327,18 @@ class WatchHistoryStore private constructor(context: Context) {
         private const val MAX_WITH_RELATED = 150
         private const val SAVE_DELAY_MS = 30_000L
 
+        /** A history that can't be read is tried again after each of these as the app starts, then before each save... */
+        private val READ_AGAIN_MS = listOf(100L, 500L)
+
+        /** ...and is set aside after this many tries in all. */
+        internal const val MAX_READS = 10
+
         @Volatile
         private var instance: WatchHistoryStore? = null
 
         fun get(context: Context): WatchHistoryStore =
             instance ?: synchronized(this) {
-                instance ?: WatchHistoryStore(context.applicationContext).also { instance = it }
+                instance ?: WatchHistoryStore(context.applicationContext.filesDir).also { instance = it }
             }
     }
 }
@@ -435,7 +469,11 @@ internal fun VideoItem.toJson(): JSONObject = JSONObject()
     .put("uploadedText", uploadedText ?: JSONObject.NULL)
     .put("channelUrl", channelUrl ?: JSONObject.NULL)
     .put("avatar", channelAvatarUrl ?: JSONObject.NULL)
-    .apply { if (membersOnly) put("members", true) } // only for the few that are
+    .apply {
+        // only for the few that are
+        if (membersOnly) put("members", true)
+        if (isStream) put("stream", true)
+    }
 
 internal fun videoFromJson(o: JSONObject) = VideoItem(
     url = o.getString("url"),
@@ -448,6 +486,7 @@ internal fun videoFromJson(o: JSONObject) = VideoItem(
     channelUrl = o.optStringOrNull("channelUrl"),
     channelAvatarUrl = o.optStringOrNull("avatar"),
     membersOnly = o.optBoolean("members"),
+    isStream = o.optBoolean("stream"),
 )
 
 /** The string at [key], or null when it's missing or null (older files lack newer keys). */
