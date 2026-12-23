@@ -131,4 +131,22 @@ class WatchTrackerTest {
         history.saveProgress(video(1), 20_000, 600_000)
         assertEquals(20_000L, history.entryFor(video(1).url)?.positionMs)
     }
+
+    @Test
+    fun `a live stream is timed by the clock, wherever the player says it is in it`() {
+        var now = 1_000_000L
+        val tracker = WatchTracker(history, log) { now }
+        tracker.opened(video(1).url, OpenSource.Subscriptions)
+        history.record(video(1), 0, 0)
+        tracker.start(video(1), 20_000, live = true)
+        now += 60_000
+        tracker.checkpoint(20_000) // what it can go back to moves along: the position doesn't
+        tracker.end(18_000)
+        tracker.start(video(1), 18_000, live = true)
+        now += 5_000
+        tracker.end(null)
+        val spans = logged()
+        assertEquals(listOf(60_000L, 5_000L), spans.map { it.playedMs })
+        assertTrue(spans.all { it.live && it.source == OpenSource.Subscriptions })
+    }
 }

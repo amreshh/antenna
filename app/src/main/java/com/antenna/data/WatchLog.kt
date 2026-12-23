@@ -38,6 +38,11 @@ data class WatchSpan(
     val toMs: Long,
     /** Where the video was opened from; null when that isn't known (reopened after Android closed the app). */
     val source: OpenSource?,
+    /**
+     * Of a live stream: [fromMs] to [toMs] is how long it played, not where in it. (The player's
+     * position in one counts from the start of what it can go back to, which moves along with it.)
+     */
+    val live: Boolean = false,
 ) {
     val playedMs: Long get() = (toMs - fromMs).coerceAtLeast(0)
 }
@@ -73,6 +78,10 @@ class WatchLogStore internal constructor(dir: File) {
 
     /** The stretch that was playing when the app was closed, until it's in the log. */
     private var recovered: WatchSpan? = null
+
+    // Removals while the log couldn't be read, to apply to it once it is (used by [io] only).
+    private val removedEarly = HashSet<String>()
+    private var clearedEarly = false
 
     init {
         io.launch {
@@ -121,6 +130,8 @@ class WatchLogStore internal constructor(dir: File) {
             if (!isRead) load()
             // Still there when it couldn't be added to the log: not to come back from it.
             if (runCatching { spanFromJson(playing.readText()) }.getOrNull()?.videoId == videoId) playing.delete()
+            if (recovered?.videoId == videoId) recovered = null
+            if (!isRead) removedEarly += videoId
             if (_spans.value.none { it.videoId == videoId }) return@launch
             _spans.update { spans -> spans.filterNot { it.videoId == videoId } }
             if (isRead) rewrite(_spans.value)
@@ -134,6 +145,7 @@ class WatchLogStore internal constructor(dir: File) {
             recovered = null
             playing.delete()
             if (file.delete() || !file.exists()) isRead = true // there's nothing to read anymore
+            if (!isRead) clearedEarly = true
         }
     }
 
@@ -150,13 +162,18 @@ class WatchLogStore internal constructor(dir: File) {
         val recovered = recovered
             ?.takeIf { r -> r.playedMs >= MIN_SPAN_MS && read.none { it.videoId == r.videoId && it.startedAt == r.startedAt } }
         val now = System.currentTimeMillis()
-        val kept = (read + listOfNotNull(recovered)).filter { now - it.startedAt <= KEEP_DAYS * DAY_MS }
+        // Removed while it couldn't be read; not what was played since, once opened again.
+        val since = _spans.value.toSet()
+        fun removed(s: WatchSpan) = (clearedEarly || s.videoId in removedEarly) && s !in since
+        val kept = (read + listOfNotNull(recovered)).filter { now - it.startedAt <= KEEP_DAYS * DAY_MS && !removed(it) }
         // Also when as many old ones went as one came back: the count alone wouldn't tell.
         val saved = if (recovered != null || kept.size != read.size) rewrite(kept) else true
         if (saved) playing.delete() // else it's recovered again next time
         // Those added while it couldn't be read are in it, unless adding them failed.
         _spans.update { added -> (kept + added).distinct() }
         this.recovered = null
+        removedEarly.clear()
+        clearedEarly = false
         isRead = true
     }
 
@@ -212,6 +229,7 @@ internal fun WatchSpan.toJson(): String = JSONObject()
     .put("from", fromMs)
     .put("to", toMs)
     .put("src", source?.name ?: JSONObject.NULL)
+    .apply { if (live) put("live", true) }
     .toString()
 
 /** A line of the log, or null when it can't be read. */
@@ -224,6 +242,7 @@ internal fun spanFromJson(line: String): WatchSpan? = runCatching {
         fromMs = o.getLong("from"),
         toMs = o.getLong("to"),
         source = if (o.isNull("src")) null else OpenSource.entries.firstOrNull { it.name == o.optString("src") },
+        live = o.optBoolean("live"),
     )
 }.getOrNull()
 
@@ -297,8 +316,9 @@ fun sittingStats(
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
     val current = if (previous == today || previous == today.minusDays(1)) run else 0
 
-    // Rewatched: the parts played add up to more than the parts of the video they cover.
-    val rewatched = recent.groupBy { it.videoId }.count { (_, parts) ->
+    // Rewatched: the parts played add up to more than the parts of the video they cover. (Which
+    // part of a live stream was played isn't known.)
+    val rewatched = recent.filterNot { it.live }.groupBy { it.videoId }.count { (_, parts) ->
         val played = parts.sumOf { it.playedMs }
         var covered = 0L
         var end = Long.MIN_VALUE

@@ -125,4 +125,17 @@ class BackupTest {
         assertRefused("This backup is too big to restore.") { read(bytes, maxPart = 64) }
         assertRefused("This backup is too big to restore.") { read(bytes, maxTotal = 1_000) }
     }
+
+    @Test
+    fun `a backup cut short, wherever that is, isn't restored`() {
+        val whole = backup()
+        val refused = setOf("This backup is damaged, so it can't be restored.", "This file isn't an Antenna backup.")
+        val wrong = (0 until whole.size).mapNotNull { size ->
+            val result = runCatching { read(whole.copyOf(size)) }
+            val e = result.exceptionOrNull()
+            if (e is BackupException && e.message in refused) null
+            else "$size of ${whole.size}: ${e ?: "restored, with ${result.getOrThrow().files.keys}"}"
+        }
+        assertEquals(emptyList<String>(), wrong)
+    }
 }

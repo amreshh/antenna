@@ -374,4 +374,30 @@ class RecommenderTest {
         val result = withPages(h, more = listOf(listOf(listOf(video(20), video(21), video(22)))), feedback = feedback)
         assertEquals(listOf(video(10).url, video(22).url), result.videos.urls())
     }
+
+    // --- Live streams ------------------------------------------------------------------
+
+    /** A live stream as the history has it: no length, and no progress saved. */
+    private fun stream(n: Int, channel: String, related: List<VideoItem> = emptyList()) =
+        watched(video(n, channel = channel).copy(isStream = true, durationSeconds = 0), daysAgo = 1.0, related = related)
+            .copy(positionMs = 0, durationMs = 0)
+
+    @Test
+    fun `a live stream doesn't count against its channel, and its suggestions stay`() {
+        val h = history(stream(1, "streamer", related = listOf(video(10))), watched(video(2)))
+        val outcomes = Recommender.outcomes(h, emptyList(), NOW)
+        assertEquals(Watched.Partly, outcomes.getValue(TestData.id(1)).watched)
+        assertTrue(Recommender.channelAffinity(h, NOW, outcomes).getValue(channelUrl("streamer")) > 0)
+        assertTrue(video(10).url in Recommender.build(h, emptySet(), seed = 1L, now = NOW, outcomes = outcomes).videos.urls())
+    }
+
+    @Test
+    fun `hours of a live stream aren't how far you got in its replay`() {
+        // Watched live, then its replay (as long as that) opened and left at one minute.
+        val replay = watched(video(1), fraction = 0.1, daysAgo = 1.0)
+        val live = WatchSpan(TestData.id(1), channelUrl("chan1"), NOW, 0, 600_000, null, live = true)
+        val outcome = Recommender.outcomes(history(replay), listOf(live), NOW).getValue(TestData.id(1))
+        assertEquals(Watched.Partly, outcome.watched)
+        assertEquals(0.1f, outcome.fraction, 1e-6f)
+    }
 }

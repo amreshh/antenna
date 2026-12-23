@@ -7,7 +7,9 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -169,7 +171,8 @@ object Backup {
         val files = HashMap<String, ByteArray>()
         try {
             var total = 0L
-            ZipInputStream(input.buffered()).use { zip ->
+            val whole = ZipEnd(input)
+            ZipInputStream(whole.buffered()).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     val name = entry.name
@@ -184,8 +187,13 @@ object Backup {
                         files.put(file!!, bytes) != null -> throw BackupException(DAMAGED) // twice
                     }
                 }
+                // Cut short between two parts, it reads as if the rest had never been in it:
+                // restoring it would delete that.
+                if (manifest != null && !whole.isReached()) throw BackupException(DAMAGED)
             }
         } catch (e: ZipException) {
+            throw BackupException(if (manifest == null) NOT_A_BACKUP else DAMAGED)
+        } catch (e: EOFException) { // cut short within a part
             throw BackupException(if (manifest == null) NOT_A_BACKUP else DAMAGED)
         } catch (e: JSONException) {
             throw BackupException(if (manifest == null) NOT_A_BACKUP else DAMAGED)
@@ -214,6 +222,39 @@ object Backup {
             watched = watched,
             watchLater = listLength("watch_later", "videos"),
         )
+    }
+
+    /** [input], and whether it ends as a whole ZIP does: with its end record, the last thing written to it. */
+    private class ZipEnd(input: InputStream) : FilterInputStream(input) {
+
+        /** The last bytes read: as many as the end record has. */
+        private var last = ByteArray(0)
+
+        override fun read(): Int {
+            val one = ByteArray(1)
+            return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = super.read(b, off, len)
+            if (n > 0) {
+                val all = last + b.copyOfRange(off + maxOf(0, n - SIZE), off + n)
+                last = all.copyOfRange(maxOf(0, all.size - SIZE), all.size)
+            }
+            return n
+        }
+
+        /** Reads what's left, and tells whether it ends with the record. */
+        fun isReached(): Boolean {
+            val rest = ByteArray(8 * 1024)
+            while (read(rest, 0, rest.size) >= 0) { /* only its end matters */ }
+            return last.size == SIZE && SIGNATURE.indices.all { last[it] == SIGNATURE[it] }
+        }
+
+        private companion object {
+            const val SIZE = 22
+            val SIGNATURE = byteArrayOf('P'.code.toByte(), 'K'.code.toByte(), 5, 6)
+        }
     }
 
     /** The rest of this part, or null when it's over [max] bytes. */

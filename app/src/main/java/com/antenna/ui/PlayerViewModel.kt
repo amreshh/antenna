@@ -164,7 +164,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     /**
      * How fast videos play, from the player's menu (1 is normal speed). It stays for the next
-     * videos until it's changed, like YouTube's, and the sound keeps its pitch.
+     * videos until it's changed, like YouTube's, and the sound keeps its pitch. Live streams play
+     * at normal speed all the same ([load]).
      */
     var playbackSpeed by mutableFloatStateOf(saved[STATE_SPEED] ?: 1f)
         private set
@@ -377,7 +378,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     /** A stretch of watching starts, at [at] in the video. */
     private fun startSpan(at: Long = exoPlayer?.currentPosition ?: 0) {
-        currentVideo?.let { watching.start(it, at) }
+        currentVideo?.let { watching.start(it, at, live = currentInfo?.let(StreamPicker::isLive) == true) }
     }
 
     /** The stretch of watching ends, at [at] in the video: into the watch log. */
@@ -684,6 +685,9 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 val (source, available) = pickStreams(info, chosen = null)
                 currentInfo = info
                 qualities = available
+                // A live stream has no speed to pick: any faster, it would only catch up with
+                // the broadcast and wait for more, over and over.
+                player.setPlaybackSpeed(if (StreamPicker.isLive(info)) 1f else playbackSpeed)
                 player.setMediaSource(source, startAt)
                 player.prepare()
                 preparedAt = SystemClock.elapsedRealtime()

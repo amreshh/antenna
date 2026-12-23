@@ -109,21 +109,22 @@ object Recommender {
      * How each video in [history] went: from the watch log's [spans] (what was actually
      * played), or for videos watched before the log, from how far in the history says you got.
      * The video you opened last, in the last hour, isn't counted as left early: it may still
-     * be playing.
+     * be playing. Nor is a live stream, which has no length: how much of it was played isn't
+     * always known (nothing before its stretches were timed by the clock, [WatchSpan.live]).
      */
     fun outcomes(history: Map<String, WatchEntry>, spans: List<WatchSpan>, now: Long): Map<String, Outcome> {
         val played = HashMap<String, Long>()
         val furthest = HashMap<String, Long>()
         spans.forEach { s ->
             played.merge(s.videoId, s.playedMs, Long::plus)
-            furthest.merge(s.videoId, s.toMs, ::maxOf)
+            if (!s.live) furthest.merge(s.videoId, s.toMs, ::maxOf) // else it's not where in the video
         }
         val latest = history.entries.maxByOrNull { it.value.lastWatchedAt }
             ?.takeIf { now - it.value.lastWatchedAt < STILL_OPEN_MS }?.key
         return history.mapValues { (id, e) ->
             val far = maxOf(e.positionMs, furthest[id] ?: 0L)
             val fraction = if (e.durationMs <= 0) 0f else (far.toFloat() / e.durationMs).coerceIn(0f, 1f)
-            val early = if (e.durationMs > 0) minOf(LEFT_EARLY_MS, e.durationMs / 2) else LEFT_EARLY_MS
+            val early = if (e.durationMs > 0) minOf(LEFT_EARLY_MS, e.durationMs / 2) else 0 // live: never
             val watched = when {
                 e.isWatched || reachedEnd(far, e.durationMs) -> Watched.Finished
                 id != latest && (played[id] ?: e.positionMs) < early -> Watched.LeftEarly
