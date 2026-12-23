@@ -28,7 +28,8 @@ shots=${SCREENSHOTS:-smoke-screenshots}
 pkg=com.example.antenna # the app's id; its code is in com.antenna
 main=com.antenna.ui.MainActivity
 video=${VIDEO:-https://www.youtube.com/watch?v=dQw4w9WgXcQ} # public, and up for 15+ years
-query=${QUERY:-rick astley}
+# Everyday words, which a keyboard has no reason to correct (see keyboards_off): its own title.
+query=${QUERY:-never gonna give you up}
 startup_budget=${STARTUP_BUDGET_MS:-4000}
 memory_budget=${MEMORY_BUDGET_MB:-400}
 adb="${ANDROID_HOME:+$ANDROID_HOME/platform-tools/}adb"
@@ -359,8 +360,9 @@ no_crash() {
 # No on-screen keyboard while the test types: at Enter, Gboard replaces the last word of
 # the search ("rick astley" became "rick Ashley", or "Nick Ashley", whose results start
 # with channels, not videos), though the search box asks for no autocorrect. Without one,
-# the text goes straight into the box. Switched off right before typing (search): Android
-# puts them back by itself soon after. Put back at the end, for a device that's kept.
+# the text goes straight into the box. Switched off right before typing (search), but Android
+# puts them back while it's still starting up, which on CI can be just then: so the search is
+# also one with nothing to correct. Put back at the end, for a device that's kept.
 keyboard=$("$adb" shell settings get secure default_input_method | tr -d '\r')
 mapfile -t keyboards < <("$adb" shell ime list -s | tr -d '\r')
 restore_keyboards() {
