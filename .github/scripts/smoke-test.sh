@@ -56,6 +56,18 @@ for node in root.iter("node"):
 ' "$1"
 }
 
+# What's in the text box on screen.
+typed() {
+  python3 -I -c '
+import sys, xml.etree.ElementTree as ET
+try:
+    root = ET.fromstring(sys.stdin.read())
+except ET.ParseError:
+    sys.exit()
+print(next((n.get("text", "") for n in root.iter("node") if n.get("class") == "android.widget.EditText"), ""))
+'
+}
+
 # The middle of the view with the given test tag or content description, for a
 # tap: "x y", or nothing when it isn't on screen.
 # The middle of the first view with the given attribute, or with a tag, the first
@@ -224,6 +236,7 @@ search() {
   xml=$(ui)
   at=$(center content-desc Search <<< "$xml")
   [ -n "$at" ] || { note="no Search button in the top bar"; return 1; }
+  keyboards_off
   # shellcheck disable=SC2086 # "x y"
   "$adb" shell input tap $at
   sleep 2
@@ -257,7 +270,7 @@ search() {
     fi
   done
   screenshot search
-  note="no results after 40 seconds"
+  note="no videos in the results after 40 seconds, for “$(typed <<< "$xml")”"
   return 1
 }
 
@@ -343,10 +356,11 @@ no_crash() {
 "$adb" shell wm dismiss-keyguard
 "$adb" shell settings put system screen_off_timeout 600000
 
-# No on-screen keyboard while the test runs: at Enter, Gboard replaces the last word of
+# No on-screen keyboard while the test types: at Enter, Gboard replaces the last word of
 # the search ("rick astley" became "rick Ashley", or "Nick Ashley", whose results start
 # with channels, not videos), though the search box asks for no autocorrect. Without one,
-# the text goes straight into the box. Put back at the end, for a device that's kept.
+# the text goes straight into the box. Switched off right before typing (search): Android
+# puts them back by itself soon after. Put back at the end, for a device that's kept.
 keyboard=$("$adb" shell settings get secure default_input_method | tr -d '\r')
 mapfile -t keyboards < <("$adb" shell ime list -s | tr -d '\r')
 restore_keyboards() {
@@ -355,7 +369,10 @@ restore_keyboards() {
   [[ "$keyboard" != */* ]] || "$adb" shell ime set "$keyboard" > /dev/null
 }
 trap restore_keyboards EXIT
-for id in "${keyboards[@]}"; do "$adb" shell ime disable "$id"; done > /dev/null
+keyboards_off() {
+  local id
+  for id in "${keyboards[@]}"; do "$adb" shell ime disable "$id"; done > /dev/null
+}
 
 check "It installs" installs
 check "It starts" starts

@@ -90,7 +90,8 @@
   pill on the left, and ⚙ and fullscreen in one on the right, under the seek bar. **⚙** opens a
   menu of frosted glass over the video, with **Quality**, where Auto plays the best quality up to the max set in Settings and shows which
   one is playing, or pick any of the video's qualities the device can play, for that video (it
-  carries on from the same spot); and **Playback speed**, from 0.25× to 2×, which stays for the next videos.
+  carries on from the same spot); and **Playback speed**, from 0.25× to 2×, which stays for the next videos
+  (live streams always play at normal speed).
   ⟲ and ⟳ go back and forward 10 seconds.
 - **Chapters:** when a video's creator split it into chapters, the seek bar has a small gap
   where each one starts, and the time pill names the one playing (`4:36 / 18:40 · Introducing
