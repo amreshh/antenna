@@ -139,8 +139,8 @@ class WatchHistoryStore internal constructor(dir: File) {
     fun entryFor(url: String): WatchEntry? = videoIdOf(url)?.let { _entries.value[it] }
 
     /**
-     * Saves the playback position. [related] and [category] are known when a video opens;
-     * null keeps what was stored earlier.
+     * [video] was opened: it goes into the history, or to the front of it. Null [related] or
+     * [category] keeps what was stored earlier. How far it plays is saved with [saveProgress].
      */
     fun record(
         video: VideoItem,
@@ -164,12 +164,34 @@ class WatchHistoryStore internal constructor(dir: File) {
                 skipped = old?.skipped.orEmpty(),
             )
             val updated = map + (id to entry)
-            // Only a new video or a new up next list can push older ones past the limits;
-            // a position update (every few seconds while playing) can't.
+            // Only a new video or a new up next list can push older ones past the limits.
             if (old == null || related != null) trim(updated) else updated
         }
         if (added || related != null) relatedChanged.set(true)
         saveSoon()
+    }
+
+    /**
+     * Saves how far [video] has played, every few seconds while it does. Only while it's in the
+     * history: removed from it, or the history cleared, with the video still in the player, it
+     * doesn't come back by playing on. Opening it again puts it back ([record]).
+     */
+    fun saveProgress(video: VideoItem, positionMs: Long, durationMs: Long) {
+        val id = videoIdOf(video.url) ?: return
+        var saved = false
+        _entries.update { map ->
+            val old = map[id]
+            saved = old != null
+            if (old == null) return@update map
+            val entry = old.copy(
+                video = video,
+                positionMs = positionMs.coerceAtLeast(0),
+                durationMs = durationMs,
+                lastWatchedAt = System.currentTimeMillis(),
+            )
+            map + (id to entry)
+        }
+        if (saved) saveSoon()
     }
 
     /**

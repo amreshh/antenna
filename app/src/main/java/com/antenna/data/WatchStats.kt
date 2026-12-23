@@ -54,7 +54,9 @@ data class SourceTime(val source: OpenSource, val watchedMs: Long, val videos: I
  * Watch time is how far into each video you got: the history keeps one position per video,
  * so watching something twice, or skipping around, isn't counted separately. It's counted on
  * the day and hour you last watched it. (What you actually played is in the watch log:
- * [Analytics.sittings].)
+ * [Analytics.sittings].) A live stream has no such position: how long you watched it live, from
+ * the watch log, counts instead, each stretch on its own day and hour (one that's always on can
+ * be watched every day), and still does once you've opened its replay.
  */
 data class WatchStats(
     val videos: Int,
@@ -74,7 +76,10 @@ data class WatchStats(
      * by [hourIndex] (only hours with any).
      */
     val hourly: Map<Long, Long>,
-    /** How far you get into videos: [finished, over half, under half, barely (under 10%)]. */
+    /**
+     * How far you get into videos: [finished, over half, under half, barely (under 10%)]. Not
+     * live streams, which have no end to get to.
+     */
     val completion: List<Int>,
     /** By how long the videos are ([LENGTH_LABELS]); only videos whose length is known. */
     val byLength: List<LengthTime>,
@@ -123,10 +128,10 @@ enum class StatsRange(val days: Int?, val label: String) {
 data class StatsFilter(val kind: Kind, val key: String, val label: String) {
 
     enum class Kind {
-        /** Videos last watched on a day: [key] is its epoch day. */
+        /** Videos last watched on a day, and streams watched live on it: [key] is its epoch day. */
         Day,
 
-        /** Last watched in an hour of the day, "0" to "23". */
+        /** Last watched, or live, in an hour of the day, "0" to "23". */
         Hour,
 
         /** From a channel: its [channelKey]. */
@@ -192,7 +197,8 @@ private val Kind.card: Kind get() = if (this == Kind.Hour) Kind.Day else this
  * card shows [forCard]: the videos matching every filter but its own, so it still lists what
  * else could be picked in it, with its pick marked. With [hours] (the stretch the watch time
  * chart is zoomed to), only the videos last watched in it, except in the chart itself, which
- * goes on showing the whole range to scroll through. A day picked in the chart is narrower
+ * goes on showing the whole range to scroll through. A live stream counts in each stretch of
+ * time it was watched in, for what was watched of it then. A day picked in the chart is narrower
  * still: it's shown whole, wherever the chart is moved to ([hours] is null then).
  */
 class Analytics internal constructor(
@@ -243,14 +249,15 @@ fun analytics(
     val subscribed = subscriptions.mapTo(HashSet()) { it.url }
     val spansOf = spans.groupBy { it.videoId }
     val since = range.days?.let { startOfDay(now, zone, daysBack = it - 1L) }
-    val facts = history.filter { since == null || it.lastWatchedAt >= since }.map { e -> Facts(e, zone, subscribed, spansOf, categories) }
-    val tests = filters.map { it to it.test() }
+    val everything = history.map { e -> factsOf(e, zone, subscribed, spansOf, categories) }
+    val facts = if (since == null) everything else everything.mapNotNull { f -> f.within { it.at >= since } }
+    val picks = filters.map { it to it.pick() }
     // A day picked in the chart is shown whole, even with the chart moved away from it.
     val zoom = hours?.takeIf { filters.none { it.kind == Kind.Day } }
     /** The videos matching every filter but those picked in [card]; in the hours zoomed to, but in the chart's own. */
-    fun matching(card: Kind?) = facts.filter { f ->
-        (zoom == null || card == Kind.Day || hourIndex(f.day, f.hour) in zoom) &&
-            tests.all { (filter, test) -> filter.kind.card == card || test(f) }
+    fun matching(card: Kind?): List<Facts> {
+        val zoomed = if (zoom == null || card == Kind.Day) facts else facts.mapNotNull { f -> f.within { hourIndex(it.day, it.hour) in zoom } }
+        return zoomed.picked(picks.filter { (filter, _) -> filter.kind.card != card }.map { it.second })
     }
     val all = statsOf(facts, subscribed)
     val narrowed = filters.isNotEmpty() || zoom != null
@@ -266,25 +273,24 @@ fun analytics(
     val day = filters.firstOrNull { it.kind == Kind.Day }?.key?.toLongOrNull()
     val hourOfDay = filters.firstOrNull { it.kind == Kind.Hour }?.key?.toIntOrNull()?.takeIf { day != null && it in 0..23 }
     val stretch = zoom ?: day?.let { d -> if (hourOfDay != null) hourIndex(d, hourOfDay).let { it..it } else d * 24 until d * 24 + 24 }
-    val idTests = tests.filterNot { (filter, _) -> filter.kind == Kind.Day || (filter.kind == Kind.Hour && hourOfDay != null) }
-    val picked = if (idTests.isEmpty()) null else facts.filter { f -> idTests.all { (_, test) -> test(f) } }.mapNotNullTo(HashSet()) { it.id }
+    val idPicks = picks.filterNot { (filter, _) -> filter.kind == Kind.Day || (filter.kind == Kind.Hour && hourOfDay != null) }.map { it.second }
+    val picked = if (idPicks.isEmpty()) null else facts.picked(idPicks).mapNotNullTo(HashSet()) { it.id }
     val sittings = sittingStats(
         picked?.let { ids -> spans.filter { it.videoId in ids } } ?: spans, now, zone,
         since = stretch?.let { maxOf(hourStartMs(it.first, zone), since ?: Long.MIN_VALUE) } ?: since,
         until = stretch?.let { hourStartMs(it.last + 1, zone) },
     )
     // The days before, as many again: only when the history goes back that far.
-    val previous = range.days?.takeIf { zoom == null && history.any { it.lastWatchedAt < since!! } }?.let { days ->
+    val previous = range.days?.takeIf { zoom == null && everything.any { f -> f.moments.any { it.at < since!! } } }?.let { days ->
         val from = startOfDay(now, zone, daysBack = 2L * days - 1)
-        val before = history.filter { it.lastWatchedAt in from until since!! }.map { e -> Facts(e, zone, subscribed, spansOf, categories) }
-            .filter { f -> tests.all { (_, test) -> test(f) } }
+        val before = everything.mapNotNull { f -> f.within { it.at in from until since!! } }.picked(picks.map { it.second })
         Share(before.sumOf { it.watchedMs }, before.size)
     }
     return Analytics(
         range, filters, zoom, now, since, all, shown, cards, sittings,
         unwatchedSubscriptions(subscriptions, history, spans, now),
         previous = previous,
-        firstWatched = facts.minOfOrNull { it.entry.lastWatchedAt },
+        firstWatched = facts.minOfOrNull { f -> f.moments.minOf { it.at } },
         logSince = spans.minOfOrNull { it.startedAt },
     )
 }
@@ -317,38 +323,77 @@ fun unwatchedSubscriptions(
     return subscriptions.filter { now - it.subscribedAt > window && it.url !in watched }.sortedBy { it.name.lowercase() }
 }
 
-/** A history entry with what the Analytics tab counts, groups and filters it by, worked out once. */
-private class Facts(
+/** When something was watched ([day] and [hour] of [at], local time), and for how long. */
+private class Moment(val at: Long, val day: Long, val hour: Int, val watchedMs: Long)
+
+private fun momentOf(at: Long, watchedMs: Long, zone: ZoneId): Moment =
+    Instant.ofEpochMilli(at).atZone(zone).let { Moment(at, it.toLocalDate().toEpochDay(), it.hour, watchedMs) }
+
+/** A history entry with what the Analytics tab counts, groups and filters it by, worked out once ([factsOf]). */
+private data class Facts(
     val entry: WatchEntry,
+    val id: String?,
+    /** When it was watched ([momentsOf]), in the time looked at ([within]): never empty. */
+    val moments: List<Moment>,
+    /** Its category: the one its channel was put in, if it was, else YouTube's (null before those were recorded). */
+    val category: String?,
+    val completion: Int,
+    val channel: String,
+    val subscribed: Boolean,
+    val length: Int,
+    /** Where it was first opened from, when that's recorded. */
+    val source: OpenSource?,
+    /** How old it was when you first watched it (the watch log knows, else the history's last time). */
+    val ageMs: Long?,
+) {
+    val watchedMs = moments.sumOf { it.watchedMs }
+    val age = ageMs?.let(::ageOf) ?: -1
+
+    /** This, with only what was watched in the moments [test] picks; null when that's none. */
+    inline fun within(test: (Moment) -> Boolean): Facts? {
+        val inIt = moments.filter(test)
+        return when (inIt.size) {
+            0 -> null
+            moments.size -> this
+            else -> copy(moments = inIt)
+        }
+    }
+}
+
+private fun factsOf(
+    entry: WatchEntry,
     zone: ZoneId,
     subscribedUrls: Set<String>,
     spansOf: Map<String, List<WatchSpan>>,
     categories: Map<String, String>,
-) {
+): Facts {
     val id = videoIdOf(entry.video.url)
+    val spans = id?.let(spansOf::get).orEmpty()
+    return Facts(
+        entry = entry,
+        id = id,
+        moments = momentsOf(entry, spans, zone),
+        category = entry.video.channelUrl?.let(categories::get) ?: entry.category,
+        completion = entry.completion(),
+        channel = entry.channelKey(),
+        subscribed = entry.video.channelUrl?.let { it in subscribedUrls } == true,
+        length = lengthOf(entry.durationMs),
+        source = spans.filter { it.source != null }.minByOrNull { it.startedAt }?.source,
+        ageMs = entry.video.uploadedAtMs.takeIf { it > 0 }?.let { uploaded ->
+            val first = minOf(spans.minOfOrNull { it.startedAt } ?: Long.MAX_VALUE, entry.lastWatchedAt)
+            (first - uploaded).coerceAtLeast(0)
+        },
+    )
+}
 
-    /** Its category: the one its channel was put in, if it was, else YouTube's (null before those were recorded). */
-    val category: String? = entry.video.channelUrl?.let(categories::get) ?: entry.category
-    val watchedMs = entry.watchedMs()
-    private val at = Instant.ofEpochMilli(entry.lastWatchedAt).atZone(zone)
-    val day = at.toLocalDate().toEpochDay()
-    val hour = at.hour
-    val completion = entry.completion()
-    val channel = entry.channelKey()
-    val subscribed = entry.video.channelUrl?.let { it in subscribedUrls } == true
-    val length = lengthOf(entry.durationMs)
-
-    private val spans = id?.let(spansOf::get).orEmpty()
-
-    /** Where it was first opened from, when that's recorded. */
-    val source = spans.filter { it.source != null }.minByOrNull { it.startedAt }?.source
-
-    /** How old it was when you first watched it (the watch log knows, else the history's last time). */
-    val ageMs: Long? = entry.video.uploadedAtMs.takeIf { it > 0 }?.let { uploaded ->
-        val first = minOf(spans.minOfOrNull { it.startedAt } ?: Long.MAX_VALUE, entry.lastWatchedAt)
-        (first - uploaded).coerceAtLeast(0)
-    }
-    val age = ageMs?.let(::ageOf) ?: -1
+/**
+ * When [entry] was watched: how far into it you got, when you last watched it, and each stretch
+ * of it watched live ([spans] are its own), when that was. A stream you've only watched live has
+ * just those (or, watched before they were recorded, the last time, without any watch time).
+ */
+private fun momentsOf(entry: WatchEntry, spans: List<WatchSpan>, zone: ZoneId): List<Moment> {
+    val live = spans.filter { it.live }.map { momentOf(it.startedAt, it.playedMs, zone) }
+    return if (entry.durationMs <= 0 && live.isNotEmpty()) live else live + momentOf(entry.lastWatchedAt, entry.reachedMs(), zone)
 }
 
 /** An index of [WatchStats.LENGTH_LABELS], or -1 when the length isn't known. */
@@ -369,12 +414,16 @@ internal fun ageOf(ageMs: Long): Int = when {
     else -> 4
 }
 
-/** Whether a video is one this filter picks. */
-private fun StatsFilter.test(): (Facts) -> Boolean {
+/** What each of [picks] leaves of these. */
+private fun List<Facts>.picked(picks: List<(Facts) -> Facts?>): List<Facts> =
+    if (picks.isEmpty()) this else mapNotNull { f -> picks.fold(f as Facts?) { left, pick -> left?.let(pick) } }
+
+/** What this filter leaves of a video: what was watched of it on a day or in an hour, or else all of it or nothing (null). */
+private fun StatsFilter.pick(): (Facts) -> Facts? {
     val number = key.toLongOrNull()
-    return when (kind) {
-        Kind.Day -> { f -> f.day == number }
-        Kind.Hour -> { f -> f.hour.toLong() == number }
+    val test: (Facts) -> Boolean = when (kind) {
+        Kind.Day -> return { f -> f.within { it.day == number } }
+        Kind.Hour -> return { f -> f.within { it.hour.toLong() == number } }
         Kind.Channel -> { f -> f.channel == key }
         Kind.Subscribed -> { f -> f.subscribed == (key == StatsFilter.SUBSCRIBED) }
         Kind.Completion -> { f -> f.completion.toLong() == number }
@@ -384,6 +433,7 @@ private fun StatsFilter.test(): (Facts) -> Boolean {
         Kind.Category -> { f -> f.category == key }
         Kind.Skipped -> { f -> f.entry.skipped.any { it.category == key } }
     }
+    return { f -> f.takeIf(test) }
 }
 
 /** The numbers for [facts]. */
@@ -400,9 +450,11 @@ private fun statsOf(facts: List<Facts>, subscribed: Set<String>): WatchStats {
     val sources = HashMap<OpenSource, Share>()
 
     facts.forEach { f ->
-        byHour[f.hour] += f.watchedMs
-        if (f.watchedMs > 0) hourly.merge(hourIndex(f.day, f.hour), f.watchedMs, Long::plus)
-        completion[f.completion]++
+        f.moments.forEach {
+            byHour[it.hour] += it.watchedMs
+            if (it.watchedMs > 0) hourly.merge(hourIndex(it.day, it.hour), it.watchedMs, Long::plus)
+        }
+        if (f.completion >= 0) completion[f.completion]++
         val old = channels[f.channel]
         channels[f.channel] = ChannelTime(
             key = f.channel,
@@ -486,24 +538,30 @@ fun channelUrlOfKey(key: String): String? = key.takeUnless { it.startsWith(NAME_
 
 private const val NAME_KEY = "name:"
 
-/** How far into it you got, as an index of [WatchStats.COMPLETION_LABELS]. */
+/** How far into it you got, as an index of [WatchStats.COMPLETION_LABELS], or -1 without a length (a live stream). */
 internal fun WatchEntry.completion(): Int = when {
+    durationMs <= 0 -> -1
     isWatched -> 0
     fraction >= 0.5f -> 1
     fraction >= 0.1f -> 2
     else -> 3
 }
 
-/** Watched time of an entry: how far in it got, never past the end. */
-private fun WatchEntry.watchedMs(): Long = positionMs.coerceIn(0, durationMs.takeIf { it > 0 } ?: positionMs)
+/** How far into it you got, never past the end: its watch time, but for what was watched live. */
+private fun WatchEntry.reachedMs(): Long = positionMs.coerceIn(0, durationMs.takeIf { it > 0 } ?: positionMs.coerceAtLeast(0))
 
 /**
  * Your watch time of each channel in [history], by its link, as the Analytics tab counts it:
- * how far into each of its videos you got. Videos saved without a channel link are left out.
+ * how far into each of its videos you got, and how long you watched its live streams (from the
+ * watch log's [spans]). Videos saved without a channel link are left out.
  */
-fun watchTimeByChannel(history: Collection<WatchEntry>): Map<String, Long> {
+fun watchTimeByChannel(history: Collection<WatchEntry>, spans: List<WatchSpan>): Map<String, Long> {
+    val live = HashMap<String, Long>()
+    spans.forEach { if (it.live) live.merge(it.videoId, it.playedMs, Long::plus) }
     val time = HashMap<String, Long>()
-    history.forEach { e -> e.video.channelUrl?.let { time.merge(it, e.watchedMs(), Long::plus) } }
+    history.forEach { e ->
+        e.video.channelUrl?.let { time.merge(it, e.reachedMs() + (live[videoIdOf(e.video.url)] ?: 0L), Long::plus) }
+    }
     return time
 }
 

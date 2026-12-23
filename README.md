@@ -90,7 +90,8 @@
   pill on the left, and ⚙ and fullscreen in one on the right, under the seek bar. **⚙** opens a
   menu of frosted glass over the video, with **Quality**, where Auto plays the best quality up to the max set in Settings and shows which
   one is playing, or pick any of the video's qualities the device can play, for that video (it
-  carries on from the same spot); and **Playback speed**, from 0.25× to 2×, which stays for the next videos.
+  carries on from the same spot); and **Playback speed**, from 0.25× to 2×, which stays for the next videos
+  (live streams always play at normal speed).
   ⟲ and ⟳ go back and forward 10 seconds.
 - **Chapters:** when a video's creator split it into chapters, the seek bar has a small gap
   where each one starts, and the time pill names the one playing (`4:36 / 18:40 · Introducing
@@ -191,8 +192,8 @@
   daily average. Pinch to zoom in to the hours of a few days or out to weeks, drag to go back,
   and hold a bar for its time. Every other card follows the stretch the chart shows, and Show
   all goes back to the whole range. Then tiles for videos (with how many you finished),
-  channels, your day streak and sittings; how much you finish (a square for each video), video
-  length (watch time, and how much you finish, by length), how new videos were when you watched
+  channels, your day streak and sittings; how much you finish (a square for each video, live
+  streams aside), video length (watch time, and how much you finish, by length), how new videos were when you watched
   them, sittings (videos per sitting, rewatched, what was actually played), and when you watch:
   the hours of the week, brighter for more. **Content**: your top channels as tiles as big as
   their watch time (tap one for its channel; See all lists them), YouTube's categories, your
@@ -209,9 +210,10 @@
   watched it), the app records each stretch of watching: which part of the video played, when,
   and where you opened it from. A pause, a seek, a SponsorBlock skip or another video ends a
   stretch. It's what Sittings and Where you open videos come from, so they count from when it
-  started being recorded. It stays on the phone (a file in the app's storage, out of cloud
-  backups, kept 400 days); removing a video from the history, or clearing it, removes its
-  stretches too.
+  started being recorded, and the watch time of live streams, which have no "how far into it": each
+  stretch counts on the day it was watched. It stays on the phone (a file in the app's storage,
+  out of cloud backups, kept 400 days); removing a video from the history, or clearing it, removes its
+  stretches too, and nothing more is recorded of one that's still playing until you open it again.
 - **Up next** under every video (Back returns to the previous one), and a **For you** home tab
   built from YouTube's suggestions for what you've watched ([below](#how-for-you-works)), and
   until there are any, from what's popular on YouTube, with each video's channel picture (tap
@@ -394,6 +396,8 @@ everything, and merging it releases exactly what it built and tested
   and every release is signed with the same key.
 - **Security:** CodeQL scans the Kotlin code and the workflows (`codeql.yaml`), and
   Dependabot proposes dependency and action updates weekly (`.github/dependabot.yaml`).
+  NewPipeExtractor comes from JitPack, which builds it on request, so the build checks its
+  checksums. Updating it needs the new ones: `gradle/verification-metadata.xml` says how.
   The signing key is only used by a job that builds nothing (it signs the tested APK with
   `apksigner`), and only runs on `main` and tags.
 - **Small and fast:** release builds are shrunk with R8, which leaves out the code the app
@@ -459,6 +463,7 @@ app/src/main/java/com/antenna/
 ├── data/Recommender.kt           ranks the For you tab from your history, a page at a time
 ├── data/Popular.kt               what For you shows while it's empty: YouTube's popular lists, mixed
 ├── player/StreamPicker.kt        picks the best video-only + audio stream and merges them
+├── player/WatchTracker.kt        the stretch of watching going on now, for the watch log
 ├── player/RefreshLimit.kt        how often a video that stops gets fresh links by itself
 ├── player/YoutubeDataSource.kt   fetches stream bytes the way YouTube expects (POST, rn, range, chunks)
 ├── player/SeekBarSegments.kt     draws the SponsorBlock segments on the seek bar

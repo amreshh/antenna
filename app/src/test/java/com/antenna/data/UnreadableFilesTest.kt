@@ -40,9 +40,11 @@ class UnreadableFilesTest {
         File(this, "x").writeText("x")
     }
 
+    /** Once nothing's reading it: with the folder gone and the file not there yet, there'd be no file, which is nothing. */
     private fun File.unblock(text: String) {
+        val new = File(path + ".unblocked").apply { writeText(text) }
         deleteRecursively()
-        writeText(text)
+        assertTrue(new.renameTo(this))
     }
 
     private fun saved() = decodeHistory(history.readText(), null).entries.keys
@@ -80,6 +82,7 @@ class UnreadableFilesTest {
         assertTrue(history.isDirectory) // as it was
 
         store.remove(video(3).url)
+        delay(100) // it's saved straight away, which reads the history first
         history.unblock(encodeHistory(TestData.history(watched(video(2)), watched(video(3)))))
         store.flush()
         waitUntil { store.isRead && history.isFile && saved() == setOf(id(1), id(2)) }
@@ -188,5 +191,60 @@ class UnreadableFilesTest {
         waitUntil { store.spans.value.size == 2 }
         assertFalse(File(dir, Backup.PLAYING).exists())
         assertEquals(2, log.readLines().size)
+    }
+
+    private fun logged() = log.readLines().mapNotNull(::spanFromJson).map { it.videoId }
+
+    @Test
+    fun `a video removed while the log can't be read doesn't come back from it`() = runBlocking {
+        log.block()
+        File(dir, Backup.PLAYING).writeText(span(1).toJson()) // playing when the app was closed
+        val store = WatchLogStore(dir)
+        store.awaitLoaded()
+        store.remove(id(1))
+        store.remove(id(2))
+        waitUntil { !File(dir, Backup.PLAYING).exists() }
+        store.checkpoint(span(9)) // once it's written, both removals are done
+        waitUntil { File(dir, Backup.PLAYING).exists() }
+
+        log.unblock(listOf(span(4), span(2), span(1)).joinToString("") { it.toJson() + "\n" })
+        store.add(span(3))
+        waitUntil { store.isRead && store.spans.value.size == 2 }
+        assertEquals(listOf(id(4), id(3)), store.spans.value.map { it.videoId })
+        assertEquals(listOf(id(4), id(3)), logged())
+    }
+
+    @Test
+    fun `opened again after that, what it played since stays`() = runBlocking {
+        log.block()
+        val store = WatchLogStore(dir)
+        store.awaitLoaded()
+        store.remove(id(1))
+        val since = span(1).copy(startedAt = System.currentTimeMillis())
+        store.add(since) // can't be added to the file, for now
+        waitUntil { store.spans.value == listOf(since) }
+
+        // Added to it all the same, say: it could be written, but not read.
+        log.unblock(span(1).toJson() + "\n" + since.toJson() + "\n")
+        store.add(span(3))
+        waitUntil { store.isRead && store.spans.value.size == 2 }
+        assertEquals(listOf(id(1), id(3)), store.spans.value.map { it.videoId })
+        assertEquals(listOf(id(1), id(3)), logged())
+        assertTrue(since in store.spans.value)
+    }
+
+    @Test
+    fun `nor does anything come back once the history is cleared`() = runBlocking {
+        log.block()
+        val store = WatchLogStore(dir)
+        store.awaitLoaded()
+        store.clear() // the log can't be deleted either
+        store.checkpoint(span(9))
+        waitUntil { File(dir, Backup.PLAYING).exists() }
+        log.unblock(span(2).toJson() + "\n")
+        store.add(span(3))
+        waitUntil { store.isRead && store.spans.value.isNotEmpty() }
+        assertEquals(listOf(id(3)), store.spans.value.map { it.videoId })
+        assertEquals(listOf(id(3)), logged())
     }
 }

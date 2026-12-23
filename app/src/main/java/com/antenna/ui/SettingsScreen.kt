@@ -44,7 +44,12 @@ import androidx.compose.ui.unit.dp
 import com.antenna.data.Backup
 import com.antenna.data.Prefs
 import com.antenna.sponsorblock.SponsorCategory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -76,10 +81,11 @@ fun SettingsScreen(onBack: () -> Unit) {
     val backUpTo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Backup.MIME)) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         backingUp = true
-        scope.launch {
+        scope.launchToEnd {
             val done = runCatching {
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri, "wt")?.use { Backup.write(context, it) }
+                    val backup = Backup.make(context) // before the file's opened, which empties it
+                    context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(backup) }
                         ?: throw IOException("the file couldn't be opened")
                 }
             }
@@ -98,6 +104,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
             reading = false
+            ensureActive() // you left Settings meanwhile: that's not the backup's fault
             read.onSuccess { restoring = it }.onFailure { GlassToast.show(it.message ?: "Couldn't read the backup") }
         }
     }
@@ -115,7 +122,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     restoring = null
-                    scope.launch {
+                    scope.launchToEnd {
                         val staged = runCatching { withContext(Dispatchers.IO) { Backup.stage(context, backup) } }
                         staged.onSuccess { activity?.let(::restart) }
                             .onFailure { GlassToast.show("Couldn't restore: ${it.message}") }
@@ -264,6 +271,15 @@ private fun Backup.Contents.made(): String =
 private fun Backup.Contents.summary(): String =
     "${formatCount(subscriptions.toLong(), "subscription")}, ${formatCount(watched.toLong(), "watched video")} " +
         "and $watchLater in Watch later"
+
+/**
+ * Runs [block] to its end, also when you leave the screen meanwhile. Cancelled halfway, a backup
+ * put aside to restore would stay there, said to have failed, and take the place of everything
+ * whenever the app next started. All of [block] is kept from being cancelled, not only its slow
+ * part: that would still be taken for failed as it came back to a screen that's gone.
+ */
+internal fun CoroutineScope.launchToEnd(block: suspend () -> Unit): Job =
+    launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) { block() } }
 
 /**
  * Starts the app again in a new process, which restores the backup put aside (App, at its

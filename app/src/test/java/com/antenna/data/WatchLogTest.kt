@@ -88,4 +88,13 @@ class WatchLogTest {
     fun `nothing recorded, no numbers`() {
         assertNull(sittingStats(emptyList(), NOW, utc))
     }
+
+    @Test
+    fun `a live stream's stretches count as watched, not as watched again`() {
+        val live = listOf(60L, 40L).map { span(1, NOW - it * minute).copy(live = true) } // both from 0, as they're timed
+        assertEquals(live, live.map { spanFromJson(it.toJson()) })
+        val s = sittingStats(live, NOW, utc)!!
+        assertEquals(20 * minute, s.playedMs)
+        assertEquals(0, s.rewatched)
+    }
 }
